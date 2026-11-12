@@ -2,7 +2,7 @@
  * @file    app_xj_proto_cmd.c
  * @brief   新疆费额显示器协议执行层（显示/灯控/语音/维护屏）
  *
- * 契约一览见 app_xj_proto.h 文件头（本文件实现 ② 行切分、③ 颜色映射、④ 亮度、
+ * 契约一览见 app_xj_proto.h 文件头（本文件实现 ② 行切分与 0xCD 字号、③ 颜色映射、④ 亮度、
  * ⑧ 维护屏）；渲染互斥/无显示降级/音量映射详见 doc/19_新疆费显协议/README.md §2
  */
 
@@ -23,6 +23,33 @@
 
 /* ---- 模块运行态（SRAM）---- */
 static bool s_xj_auto_dim_off; /**< 光敏自动调光是否被本模块挂起（亮度非 0 挂起 / 收到 0 恢复） */
+static uint8_t s_xj_font_mode = XJ_FONT_MODE_DEFAULT; /**< 0xCD 字体大小运行态（0 自适应/1 16/2 24/3 32；
+                                                        *  默认 XJ_FONT_MODE_DEFAULT，不持久化、重启复位） */
+
+/**
+ * @brief  0xCD 数据位 → 像素字号（0 = FONT_SELF_ADAPT，走引擎自适应路径，同 LDI E6）。
+ * @return font_size_t；未预期值一律按自适应兜底（parse 已拦 >3，此处仅防御）。
+ */
+static font_size_t _xj_font_size(void)
+{
+    switch (s_xj_font_mode) {
+        case XJ_FONT_MODE_16: return FONT_16;
+        case XJ_FONT_MODE_24: return FONT_24;
+        case XJ_FONT_MODE_32: return FONT_32;
+        default:              return FONT_SELF_ADAPT;
+    }
+}
+
+/** @brief 0xCD 数据位 → 行高（固定字号 = 自身像素高；自适应无统一行高，返回 16 网格锚点值）。 */
+static uint16_t _xj_font_row_h(void)
+{
+    switch (s_xj_font_mode) {
+        case XJ_FONT_MODE_16: return FONT_16;
+        case XJ_FONT_MODE_24: return FONT_24;
+        case XJ_FONT_MODE_32: return FONT_32;
+        default:              return FONT_16;
+    }
+}
 
 /* ---- 亮度（契约 ④）---- */
 
@@ -76,11 +103,14 @@ static bool _xj_gbk_trail(uint8_t b)
  * @param  d         显示实例（调用方已判空）。
  * @param  cmd       解析结果（text/text_len/color 有效）。
  * @param  start_row 首行行号（0 基）——'T'/'D' 全屏传 0，'D' 行显示传 (line-1)。
+ * @param  row_h     行高（像素；= 0xCD 状态对应字号）。
+ * @param  size      字号（0xCD 状态映射；非自适应路径专用）。
  * @note   行内容去尾部 0x00/0x20 后为空则该行不画；GBK 双字节不被 16B 边界劈开
  *         （窗口末字节为 GBK 首字节且其尾字节在窗口外时，该字整字节留给下一行）；
  *         行起点越屏（y ≥ 屏高）= 执行但不落屏。详见 doc/19_新疆费显协议/README.md §2.3。
  */
-static void _xj_render_text_lines(dev_display_t *d, const xj_parsed_cmd_t *cmd, uint8_t start_row)
+static void _xj_render_text_lines(dev_display_t *d, const xj_parsed_cmd_t *cmd,
+                                  uint8_t start_row, uint16_t row_h, font_size_t size)
 {
     const uint8_t *p   = cmd->text;
     uint16_t       rem = cmd->text_len;
@@ -100,14 +130,14 @@ static void _xj_render_text_lines(dev_display_t *d, const xj_parsed_cmd_t *cmd, 
         while (n > 0U && (p[n - 1U] == 0x00U || p[n - 1U] == 0x20U))
             n--;
 
-        const uint16_t y = (uint16_t)(row * (uint16_t)FONT_16);
+        const uint16_t y = (uint16_t)(row * row_h);
         if (n > 0U && y < d->screen_cols) {
             app_render(&(render_cfg_t){
                 .type  = RENDER_TEXT,
                 .x     = 0U,
                 .y     = y,
                 .w     = d->screen_rows,
-                .h     = (uint16_t)FONT_16,
+                .h     = row_h,
                 .style = &(render_style_t){
                     .h_align   = ALIGN_LEFT_UP,
                     .v_align   = ALIGN_LEFT_UP,
@@ -116,7 +146,7 @@ static void _xj_render_text_lines(dev_display_t *d, const xj_parsed_cmd_t *cmd, 
                 .color     = cmd->color,
                 .text      = (const char *)p,
                 .len       = n,
-                .font_size = FONT_16,
+                .font_size = size,
                 .font_type = FONT_ST,
                 .text_enc  = FONT_ENC_GBK,
             });
@@ -129,7 +159,67 @@ static void _xj_render_text_lines(dev_display_t *d, const xj_parsed_cmd_t *cmd, 
 }
 
 /**
- * @brief  执行 'T'：应用亮度 → 整屏清黑 → 按 16 字节/行逐行渲染（黑字只清屏）。
+ * @brief  自适应字号渲染（0xCD 数据位 00）：把整帧内容按 16B/行切分后以 '\n' 拼接，
+ *         一次交给 FONT_SELF_ADAPT（引擎按整块文本盒在 w×h 内选最大字号、各行同号）。
+ * @param  d      显示实例（调用方已判空）。
+ * @param  cmd    解析结果（text/text_len/color 有效）。
+ * @param  top_y  渲染起点 y（'T'/'D' 全屏传 0；'D' 行显示传 (行号-1)×16）。
+ * @param  box_h  自适应盒高（全屏 = 屏高；行显示 = 16 槽 → 引擎恒选 FONT_16，同 LDI 行模式口径）。
+ * @note   行切分与 GBK 边界处理同固定字号路径；去尾后空行仍占一格（与固定路径一致）。
+ *         拼接缓冲上限 = 内容 96B + 行间 '\n' ≤5；位于执行帧内，随帧归还（栈预算见 doc/19 §10）。
+ */
+static void _xj_render_text_adaptive(dev_display_t *d, const xj_parsed_cmd_t *cmd,
+                                     uint16_t top_y, uint16_t box_h)
+{
+    uint8_t  buf[XJ_T_CONTENT_MAX + XJ_T_LINE_MAX];
+    uint16_t out_len = 0U;
+
+    const uint8_t *p = cmd->text;
+    uint16_t rem     = cmd->text_len;
+    while (rem > 0U) {
+        uint16_t take = (rem >= XJ_T_LINE_BYTES) ? (uint16_t)XJ_T_LINE_BYTES : rem;
+        if (take == (uint16_t)XJ_T_LINE_BYTES && rem > (uint16_t)XJ_T_LINE_BYTES &&
+            _xj_gbk_lead(p[take - 1U]) && _xj_gbk_trail(p[take]))
+            take = (uint16_t)(take - 1U); /* GBK 整字让位给下一行（同固定路径） */
+
+        uint16_t n = take;
+        while (n > 0U && (p[n - 1U] == 0x00U || p[n - 1U] == 0x20U))
+            n--;
+        if (n > 0U) {
+            memcpy(&buf[out_len], p, n);
+            out_len = (uint16_t)(out_len + n);
+        }
+        p += take;
+        rem = (uint16_t)(rem - take);
+        if (rem > 0U)
+            buf[out_len++] = '\n';
+    }
+
+    if (out_len == 0U)
+        return; /* 全帧为填充字节：只清屏/清行（调用方已处理） */
+
+    app_render(&(render_cfg_t){
+        .type  = RENDER_TEXT,
+        .x     = 0U,
+        .y     = top_y,
+        .w     = d->screen_rows,
+        .h     = box_h,
+        .style = &(render_style_t){
+            .h_align   = ALIGN_LEFT_UP,
+            .v_align   = ALIGN_LEFT_UP,
+            .word_wrap = false, /* 行已由协议切好，超屏宽由显示层裁剪 */
+        },
+        .color     = cmd->color,
+        .text      = (const char *)buf,
+        .len       = out_len,
+        .font_size = FONT_SELF_ADAPT,
+        .font_type = FONT_ST,
+        .text_enc  = FONT_ENC_GBK,
+    });
+}
+
+/**
+ * @brief  执行 'T'：应用亮度 → 整屏清黑 → 渲染（字号随 0xCD 运行态；黑字只清屏）。
  * @param  cmd  解析结果。
  * @note   清屏 + 渲染 + 提交整段持 `app_scroll_render_lock()`；无显示实例时只做亮度判空跳过。
  */
@@ -143,8 +233,12 @@ static void _xj_exec_text(const xj_parsed_cmd_t *cmd)
 
     app_scroll_render_lock();
     dev_display_fill(d, 0, 0, d->screen_rows, d->screen_cols, COLOR_BLACK);
-    if (cmd->color != COLOR_BLACK)
-        _xj_render_text_lines(d, cmd, 0U);
+    if (cmd->color != COLOR_BLACK) {
+        if (s_xj_font_mode == XJ_FONT_MODE_ADAPT)
+            _xj_render_text_adaptive(d, cmd, 0U, d->screen_cols);
+        else
+            _xj_render_text_lines(d, cmd, 0U, _xj_font_row_h(), _xj_font_size());
+    }
     dev_display_commit_frame(d);
     app_scroll_render_unlock();
 }
@@ -152,8 +246,8 @@ static void _xj_exec_text(const xj_parsed_cmd_t *cmd)
 /**
  * @brief  执行 'D'：应用亮度 → 渲染文本（§3.1.1 行显示只改指定行，§3.1.2 全屏显示整屏重画）。
  * @param  cmd  解析结果（text/text_len/brightness/line/d_is_full 有效）。
- * @note   行显示**不清屏**：只清并重画目标行，避免擦掉其余行（PDF §3.1.1「显示或更新某一
- *         指定的行的信息」）；全屏显示先整屏清黑再按 16B/行逐行画。
+ * @note   行显示**不清屏**：只清并重画目标行（行高 = 0xCD 状态对应字号），避免擦掉其余行；
+ *         自适应态行更新按 16 网格锚点 + 16px 槽（引擎恒选 FONT_16，同 LDI 行模式口径）。
  *         'D' 无 RGB 字段（parse 已置 COLOR_RED），故不判 COLOR_BLACK 分支。
  */
 static void _xj_exec_line_or_full(const xj_parsed_cmd_t *cmd)
@@ -167,13 +261,23 @@ static void _xj_exec_line_or_full(const xj_parsed_cmd_t *cmd)
     app_scroll_render_lock();
     if (cmd->d_is_full) {
         dev_display_fill(d, 0, 0, d->screen_rows, d->screen_cols, COLOR_BLACK);
-    } else {
-        /* 行显示：只清目标行那一行像素，宽度取整屏，N=4 时 y=48 可能超屏由显示层裁剪 */
+        if (s_xj_font_mode == XJ_FONT_MODE_ADAPT)
+            _xj_render_text_adaptive(d, cmd, 0U, d->screen_cols);
+        else
+            _xj_render_text_lines(d, cmd, 0U, _xj_font_row_h(), _xj_font_size());
+    } else if (s_xj_font_mode == XJ_FONT_MODE_ADAPT) {
         const uint16_t y = (uint16_t)((cmd->line - 1U) * (uint16_t)FONT_16);
         if (y < d->screen_cols)
             dev_display_fill(d, 0, y, d->screen_rows, (uint16_t)FONT_16, COLOR_BLACK);
+        _xj_render_text_adaptive(d, cmd, y, (uint16_t)FONT_16);
+    } else {
+        /* 行显示：只清目标行那一行像素，宽度取整屏，行高 = 当前字号（越屏由显示层裁剪） */
+        const uint16_t row_h = _xj_font_row_h();
+        const uint16_t y     = (uint16_t)((cmd->line - 1U) * row_h);
+        if (y < d->screen_cols)
+            dev_display_fill(d, 0, y, d->screen_rows, row_h, COLOR_BLACK);
+        _xj_render_text_lines(d, cmd, (uint8_t)(cmd->line - 1U), row_h, _xj_font_size());
     }
-    _xj_render_text_lines(d, cmd, cmd->d_is_full ? 0U : (uint8_t)(cmd->line - 1U));
     dev_display_commit_frame(d);
     app_scroll_render_unlock();
 }
@@ -402,7 +506,8 @@ void xj_fault_screen_show(void)
         .color     = COLOR_RED,
         .text      = s_xj_fault_text,
         .len       = (uint16_t)(sizeof(s_xj_fault_text) - 1U),
-        .font_size = FONT_16,
+        .font_size = _xj_font_size(), /* 维护屏跟随 0xCD 运行态：01/02/03 → FONT_16/24/32；
+                                       * 00 → FONT_SELF_ADAPT（w/h=屏宽/屏高、居中红字，同 'T'/'D' 自适应口径） */
         .font_type = FONT_ST,
         .text_enc  = FONT_ENC_UTF8,
     });
@@ -481,6 +586,12 @@ void xj_execute_cmd(const channel_t *src_ch, const uint8_t *raw, uint16_t raw_le
             /* §3.1.11：本硬件无位图存储，任何图号都不匹配 → 按协议清屏后应答 */
             _xj_exec_clear();
             _xj_send_ack(&cmd, (uint8_t)XJ_PCMD_BITMAP_SHOW); /* §3.2.4 'P' 应答 */
+            break;
+
+        case XJ_PCMD_FONT_SIZE:
+            /* 0xCD：设置模块字体大小运行态（parse 已验整帧长 6 与 [4]≤3）；
+             * 不回应答、不持久化；维护屏与 'T'/'D' 一样跟随此状态，见 doc/19 §2.8 */
+            s_xj_font_mode = raw[XJ_DATA_OFFSET];
             break;
 
         case XJ_PCMD_LANE_GREEN:

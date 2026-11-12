@@ -43,6 +43,7 @@ xj_pcmd_t xj_cmd_from_byte(uint8_t c)
         case XJ_PCMD_LINE_OR_FULL: return XJ_PCMD_LINE_OR_FULL;
         case XJ_PCMD_QUERY:        return XJ_PCMD_QUERY;
         case XJ_PCMD_BITMAP_SHOW:  return XJ_PCMD_BITMAP_SHOW;
+        case XJ_PCMD_FONT_SIZE:    return XJ_PCMD_FONT_SIZE;
         default:                   return XJ_PCMD_INVALID;
     }
 }
@@ -180,6 +181,15 @@ xj_parsed_cmd_t xj_parse_frame(const uint8_t *raw, uint16_t raw_len)
                 return out;
             out.brightness = raw[XJ_DATA_OFFSET];
             out.bitmap_no  = raw[5];
+            break;
+        }
+
+        case XJ_PCMD_FONT_SIZE: { /* 0xCD：整帧长恰为 6、[4] 取值 0~3；越界静默丢弃
+                                   * （与 'P' 定长/'D' 行号同款字段校验口径，见 doc/19 §2.8） */
+            if (raw_len != XJ_FONT_FRAME_LEN)
+                return out;
+            if (raw[XJ_DATA_OFFSET] > XJ_FONT_MODE_MAX)
+                return out;
             break;
         }
 

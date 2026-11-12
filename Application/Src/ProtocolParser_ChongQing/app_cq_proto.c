@@ -62,13 +62,14 @@ static proto_mask_t s_cq_mask_udp;    /* CH_ID_UDP   搜索口 10011 */
 static osMessageQueueId_t s_cq_queue;
 
 /* ---- 静态队列：payload 1044 ≤ RB_SIZE_RJ45(1536) ----
- * 队列体与任务帧缓冲置于 CCMRAM（CPU 独占访问、无 DMA，osMessageQueue 静态内存
- * 仅经 CPU memcpy 读写，安全）：SRAM 全协议构建仅余 ~1.9KB，CQ 队列 3236B 无法
- * 入 SRAM（doc/06-04 记账注明该例外）。 */
+ * 队列体 / 队列控制块 / 任务帧缓冲 / JSON·文本解析缓冲置于普通 SRAM
+ * （CPU 独占访问、无 DMA 需求；CCMRAM 预算优先留给整屏显存，
+ *  doc/06-04 记账注明该例外）。任务栈与 TCB 仍在 CCMRAM（见上方
+ *  PL_TASK_STATIC_STORAGE）。 */
 /* 契约：payload 上限须 ≤ RJ45 RB 容量（越限被 RB 截断，静默收错帧），
  * 详见 doc/08_协议模块接入规则/01_通用规则与模块骨架.md §4。 */
-static StaticQueue_t s_cq_queue_cb __attribute__((section(".ccmram")));
-static uint8_t s_cq_queue_buf[CQ_QUEUE_DEPTH * CQ_MSG_SIZE] __attribute__((section(".ccmram")));
+static StaticQueue_t s_cq_queue_cb;
+static uint8_t s_cq_queue_buf[CQ_QUEUE_DEPTH * CQ_MSG_SIZE];
 static const osMessageQueueAttr_t s_cq_queue_attr = {
     .name    = "cq_queue",
     .cb_mem  = &s_cq_queue_cb,
@@ -235,8 +236,8 @@ static proto_probe_sta_t cq_probe_frame(const channel_t *ch, const ring_buffer_t
 void cq_proto_handle_task(void *argument)
 {
     (void)argument;
-    /* 帧接收缓冲置 CCMRAM（CPU 独占访问，无 DMA） */
-    static uint8_t msg_buf[CQ_MSG_SIZE] __attribute__((section(".ccmram")));
+    /* 帧接收缓冲置普通 SRAM（CPU 独占访问，无 DMA；CCM 预算留给显存） */
+    static uint8_t msg_buf[CQ_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
 
     for (;;) {

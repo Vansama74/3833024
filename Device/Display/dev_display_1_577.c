@@ -3,7 +3,8 @@
  * @brief   1-577 模组派生类型 — P5 户外全彩（左右半区映射）
  *
  * 实现 dev_display_ops: prepare (pixel_map→hub75_buff) + scan (BSRR 查表输出)
- * g_bsrr / row_dst 查表放在 CCMRAM 中，避免 Flash 读取和分支。
+ * 两块整屏缓冲（pixel_map / hub75_buff）放在 CCMRAM；查表 g_bsrr / row_dst
+ * 放在普通 SRAM（CCM 预算不足，二者为 CPU 独占访问、无 DMA 需求）。
  *
  * 仅改下方模组宏即可驱动不同拼屏尺寸；映射规则仍为 1-577 左右半区。
  */
@@ -21,8 +22,8 @@
  * ================================================================ */
 #define MODULE_CODE                "1000000577"
 
-#define _1_577_MODULE_ROWS         (3U)  /* 每行模块数（水平） */
-#define _1_577_MODULE_COLS         (3U)  /* 每列模块数（垂直） */
+#define _1_577_MODULE_ROWS         (1U)  /* 每行模块数（水平） */
+#define _1_577_MODULE_COLS         (1U)  /* 每列模块数（垂直） */
 #define _1_577_MODULE_PIXEL_ROW    (64U) /* 单模块每行的像素个数 */
 #define _1_577_MODULE_PIXEL_COL    (32U) /* 单模块每列的像素个数 */
 #define _1_577_CHANNELS_PER_MODULE (2U)  /* 每模块通道数（R1G1B1 + R2G2B2） */
@@ -56,12 +57,12 @@
 #define _1_577_MODULE_BUFF_STRIDE (_1_577_MODULE_PIXEL_ROW * 2U)             /* 128：单模块 scan 占用 */
 #define _1_577_ROWS_PER_CHANNEL  (_1_577_MODULE_PIXEL_COL / _1_577_CHANNELS_PER_MODULE) /* 16 */
 
-/* ---- BSRR 预计算查表 ---- */
+/* ---- BSRR 预计算查表（普通 SRAM：CCM 预算留给两块整屏缓冲）---- */
 typedef struct {
     pl_hub75_bsrr_t r, g, b;
 } _1_577_bsrr_t;
 
-[[gnu::section(".ccmram")]] static _1_577_bsrr_t g_bsrr[_1_577_TOTAL_CHANNELS][8];
+static _1_577_bsrr_t g_bsrr[_1_577_TOTAL_CHANNELS][8];
 
 /* ---- 1-577 实例 ---- */
 typedef struct {
@@ -70,7 +71,7 @@ typedef struct {
 
 [[gnu::section(".ccmram")]] static uint8_t _1_577_pixel_map[_1_577_BUFFER_SIZE];
 [[gnu::section(".ccmram")]] static uint8_t _1_577_hub75_buff[_1_577_BUFFER_SIZE];
-[[gnu::section(".ccmram")]] static uint16_t _1_577_row_dst[_1_577_SCREEN_COLS];
+static uint16_t _1_577_row_dst[_1_577_SCREEN_COLS]; /* 行偏移表：普通 SRAM */
 
 static dev_display_1_577_t g_1_577 = {
     .me = {

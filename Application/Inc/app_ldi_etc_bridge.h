@@ -17,9 +17,11 @@
 
 /**
  * @brief E6 显示控制成功：把显示内容镜像为 ETC 显示帧。
- * @param row   行号：0 = 全屏，1 ~ 6 = 单行（与 ETC 行号同义）
+ * @param row   行号：0 = 全屏，1 ~ 6 = 单行（对端实有 4 行）
  * @param text  已改写（'_' → 0x0A）的 GBK 文本，仅调用期间有效
  * @param len   text 有效字节数
+ * @note  ETC 数据区为定长字段（全屏 56B / 单行 14B）：组帧时截断并补 0x20，
+ *        文本中的 0x0A 还原为 '_'（对端无换行语义），0x0D 丢弃。
  */
 void app_ldi_etc_display(uint8_t row, const uint8_t *text, uint16_t len);
 
