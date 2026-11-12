@@ -13,13 +13,16 @@ STM32F407ZGTx 嵌入式项目，工具链 `arm-none-eabi-gcc`，C23 标准。
 > `make clean`、`bear -- make` 等）**一律作废、仅作历史**（下文相关条目已就地标注）。
 >
 > - **日常构建 = EIDE**。现行 target 共 2 个（2026-10-13 用户裁决重组）：`Base`（**基线口径 / 重置模板**）、
->   `Debug`（**日常主用**）——2026-10-13 全量 Rebuild 构建成功；**2026-10-15 起为现场调试口径**
->   （在基线之上取消排除 `ldi` + 四川 ETC/MTC/治超 + 显示驱动 `dev_display_1_969.c`），**与 `Base` 已不同**
+>   `Debug`（**日常主用**）——2026-10-13 全量 Rebuild 构建成功；**2026-10-21 起为现场调试口径**
+>   （在基线之上取消排除 `ldi` + 四川 ETC/MTC/治超，车道灯后端改编 `Device/TrafficLight/DryNode.c`；
+>   显示驱动与 `app_ldi_etc_bridge.c` 按现场点选，**当前 8 个显示驱动全在排除表内 = 无显示口径**），
+>   **与 `Base` 已不同**
 >   ——各 target 的编入集一律以 `.eide/eide.yml` 现状为准（配方见 `doc/构建开关总表.md` §7）。
 >   **`Release` target 已于 2026-10-13 按用户裁决整块删除**（原「已损坏、勿用」态：incList 30 条中 17 条目录不存在、排除表仅 4 条）。
 >   **基线口径** = 核心代码 + IAP + 标准厂测 `app_factory_test.c` + RTT 底层 4 源 + 显示基类 `dev_display.c`；
 >   7 个显示驱动 + 13 个协议目录（青海/山东/贵州常规/贵州治超/云南常规/云南治超/重庆/安徽/四川 ETC·MTC·治超/
->   新疆/缅甸）+ `ah`/`rls`/`ldi` + `app_factory_test_mm.c` **全在排除表**，`defineList` 仅
+>   新疆/缅甸）+ `ah`/`rls`/`ldi` + `app_factory_test_mm.c` + **车道灯干节点后端
+>   `Device/TrafficLight/DryNode.c`**（默认走 `DefaultTL.c`）**全在排除表**，`defineList` 仅
 >   `USE_HAL_DRIVER` / `STM32F407xx`；`-O3`、无 `-fshort-enums`。
 >   **`Myanmar` target 已于 2026-10-13 按用户裁决整块删除**。
 > - **需要某口径时不再建 target，改为在 GUI 里对当前 target 按需「排除 / 取消排除」模块**（要点）：
@@ -155,11 +158,11 @@ STM32F407ZGTx 嵌入式项目，工具链 `arm-none-eabi-gcc`，C23 标准。
     **as-built（几何宏算式 / 数据线表 / 级联时钟 / 开关 / 现场核对 / 构建基线）与「**改分辨率只改两个宏**」操作步骤（含口径对照表、CCM 通式）见 `doc/01_显示系统/22-1665模组驱动分析与迁移记录.md` §0（§0.3 模型 / §0.9 操作 / §0.10 现场测试矩阵）**；
     第一~二十七轮的演进、探针 7/8/9 用法（**已归档**；归档与宿主脚本索引原在 `.analysis/22_1665/`，该目录已移除，
     换屏标定等需要时按上方恢复命令从 `069be96` 取回）与作废结论见同文档附录 A（A.17 = 第二十九轮，**A.18 = 本轮**）。
-    三模组 CCMRAM 显存 + CQ 6377B + 贵州治超 1136B + 云南治超 1152B **不可同编**（同编 = .ccmram 溢出或双实例注册、
-    活动屏由链接序决定）；非法值 make 直接 `$(error)` 报错。EIDE 侧等价语义由 target 的 `excludeList` 表达
-    （见「选编口径」；**2026-10-13 target 重组后 `dev_display_22_1665.c` 与其余 6 个显示驱动一样在 Base/Debug
-    排除表内**——**2026-10-15 起 `Debug` 为现场调试口径、例外地编入 `dev_display_1_969.c`；以 `.eide/eide.yml`
-    现状为准**——需要 22_1665 时在 GUI 取消排除，配方见 `doc/构建开关总表.md` §7.2 第 8 条）。
+    三模组 CCMRAM 显存 + 贵州治超 1136B + 云南治超 1152B **不可同编**（同编 = .ccmram 溢出或双实例注册、
+    活动屏由链接序决定；CQ 6377B 原亦计入此项，**2026-10-21 起已移入 SRAM，不再占 CCM**）；非法值 make 直接 `$(error)` 报错。EIDE 侧等价语义由 target 的 `excludeList` 表达
+    （见「选编口径」；**2026-10-13 target 重组后 `dev_display_22_1665.c` 与其余显示驱动一样在 Base/Debug
+    排除表内**——**`Debug` 的显示驱动按 `.eide/eide.yml` 现状点选（当前 8 个驱动全在排除表内 = 无显示口径）；
+    以文件现状为准**——需要 22_1665 时在 GUI 取消排除，配方见 `doc/构建开关总表.md` §7.2 第 8 条）。
   - **`FACTORY ?= STD`**（2026-09-28 新增，本轮）：**出厂测试实现二选一** ——
     `STD`（默认，保持改动前行为）= `Application/Src/app_factory_test.c`（TEST 键 11 步序列：固件信息 / 七色满屏 /
     通信灯 / 老化循环 / 斜扫 / 重启）；**`MM` = `Application/Src/app_factory_test_mm.c`**（缅甸版：TEST 键每按一次
@@ -297,8 +300,8 @@ STM32F407ZGTx 嵌入式项目，工具链 `arm-none-eabi-gcc`，C23 标准。
 | `doc/14_贵州治超屏协议` | 贵州治超屏协议（"TCLY" 帧族，源项目 9K23881580）接入记录（8 命令；RS485+RS232+**UDP 10011**；队列 1136B 置 CCMRAM；上电三行绿字；帧头 0x54 全槽唯一→无需互斥；**§12 = 0x20 字号与屏体几何（2026-09-14 实机 24/32 复盘 + RTT 诊断；同日晚用户裁决改为「字形可见部分裁剪绘制」，§12.6）**；**§13 = `0x40` 端口字段语义（2026-09-14 实机判定＝语义不匹配 → 用户裁决落地专用 UDP 业务口；§13.5 = 复测轮 ② 四态判别 A/B/C/D + 诊断增强；§13.5.1 = 字节序：2026-09-14 曾定案「E 类上位机大端编码」，**2026-09-15 用户裁决取代：字段改为高字节在前 BE16，不参考协议文档——写 10028 发 `27 2C`，`2C 27` 解析为 11303，收发同序**）**） |
 | `doc/15_云南治超屏协议` | 云南治超屏协议（YN_1.3.0 `{` 帧族）接入记录（19 命令字；'6'/'7'/'9' 文档明示治超屏不开发→probe 快拒；**绑 RS485+RS232+TCP Server+TCP Client 四通道**——TCP 与 CQ 的 `{` 同首字节竞争以**通道掩码隔离**解决（CQ 只绑 UDP/UDP_CQ，TCP 链上不被调用），本模块**不绑 10011** → CQ 量产行为零削弱；队列 1152B 置 CCMRAM；**属 `{` 帧族 → 定义 `g_brace_proto_guard` 守卫，量产与其它 `{` 族目录二选一**（与云南常规这一对已 `ld -r` 实测报 multiple definition）；**上电默认画面已删除**——走 STD 默认显示链路；`0x47`/`0x51` 端口字段**已裁决 BE16**；**`0x49` 屏体参数持久化**（W25Qxx 独立 4KB 扇区 `capacity-12288` 12B 记录 + 上电装载）；与云南常规 `0x42` 同字节歧义；§8 = 8 条裁决结果表） |
 | `doc/16_缅甸2D费显协议` | 缅甸 2D 费显协议（车道灯开关量控制，RS232 **定长 20 字节帧** `FF E0 + 命令 + 12B + 5B`，无校验/无应答）接入记录（只解析 `0x90` 红灯 / `0x0A` 左下箭头 / `0x0B` 右下箭头，DATA0 1=开 0=关；**只绑 `CH_ID_RS232`**；队列与任务栈落 CCMRAM；**与四川治超同为 RS232 槽 `0xFF` 首字节 → 双向不误吞（正签名判别）**；**干接点已真实驱动 = S1/S2/S3 → PE12/PE11/PE10（高电平有效推挽、上电默认显示红叉 = 红灯点亮（2026-09-29，取代「三路全灭」）、按线摘 EXTI）**——极性由 2026-09-28 现场实测翻转（复位后灯亮 + 65 脚 3.3V ⇒ 3.3V = 点亮，取代 2026-09-24 的「低有效」初判），副作用与量产建议见 §4；**§14 = 上电默认红叉（车道灯板）+ 开机默认画面「红色叉（×）」（屏，仅带显示驱动构建）**；**EIDE target 现状与缅甸固件点选配方见 `doc/构建开关总表.md` §7（原独立 `Myanmar` target 已于 2026-10-13 删除，§9 为历史目标结构）**；**§10 = 无显示驱动构建的边界防护**（14 条路径判空/降级 + `[disp]` 限速告警 + 判据脚本）；`0x0B` 文档中不存在、`0x0A` 文档标题/注文自相矛盾） |
-| `doc/19_新疆费显协议` | 新疆费额显示器协议接入记录（**协议文档 = PDF 全文「费额显示器通讯协议 2020 年」22 页**，桌面另有 2024-04-16 摘录版 `.md`；`FF DC` + **长度 = 整帧总长** + 命令 + BCC；**14 命令**（含 `'D'` 行/全屏、`'G'`/`'H'`/`'Z'`/`'P'`；`'B'` 不实现）；帧长 **5~106**（'T' 10+16N N≤6、'D' 全屏 7+16N N=2~6，**PDF §5.2 现场采样 = 103B 6 行**）；`'T'`/`'D'` 严格 16 字节/行、RGB≥128 位掩码、亮度 0=自动/1~255→8 档、心跳 15s 维护屏 `XJ_FAULT_SCREEN`、`'D'/'C'/'Z'/'P'` 回 5B 应答；**绑 RS485 + RS232 双槽、自备两槽 `RB_PROVIDE_WEAK` 槽体**（单协议目标必需，见下）；与四川治超 `0xFF` 首字节重叠 → 四重隔离免 EIDE 互斥；队列 1668B 置 CCMRAM；**§2.1 = 调度框架掩码 32→64**；`'B'`/维语/彩色行出处为待确认缺口） |
-| `doc/20_LDI到四川ETC协议转义` | **LDI → 四川 ETC 协议转义（镜像）**（2026-10-15）：LDI 命令成功执行 → 翻译为四川 ETC 帧从 RS485 + RS232 双口同发（供总线纯监听设备解析）；weak 钩子接入层级、事件→出站帧映射表、默认决策 6 条、EIDE 源文件开关、依赖（须同编 LDI + 四川 ETC）、已知限制与验证步骤、**§11 现场排查记录（心跳与「屏幕闪烁」，2026-10-15）：第一轮软件路径逐行排除（心跳不写显存）、第二轮 5 探针部署、第三次观测（纯心跳窗口 36s 仍闪 + 与心跳发射 1:1，判别收口为「电气路径」、削弱「帧触发显示路径」）、第四次观测（**闪屏对象现场确认 = 本机 HUB75 LED 模组（1-263 32×32 1×1）** ⇒ 对端/监听侧屏分支作废，机制收敛为「本机电气耦合」，列三子机制 A1 供电/地耦合 · A2 串扰耦合 · A3 面板对共模敏感 + 实验 E1~E5（E1 拔总线线缆最优先、E2 形态/次数、E3 单口隔离补丁待批准、E4 示波器、E5 供电整改）；GPIO 速度档查证 = UART TX 三脚全 VERY_HIGH、RS485 DE=LOW、HUB75 全 MEDIUM/LOW）；并确认 16:04 构建**含 `dev_display_1_263.c`（32×32）** ⇒ 本机屏确有扫描信号；**第五~六次观测（2026-10-15 晚）= 根因定位与结案**：根因 = `pl_uart_send` 原 `HAL_UART_Transmit` 轮询忙等（3B@9600≈3.1ms/口、双口≈6.25ms 不让出 CPU）饿死 FreeRTOS Timer 守护任务（优先级 2），而 TIM3 行同步 `osEventFlagsSet`（FromISR）经 `xTimerPendFunctionCallFromISR` 投递到该任务中转 ⇒ 发送窗口内 `scan_task` 停摆 ≈6ms、末行被 OE 多点亮 ⇒ 闪；修复 = UART TX 中断化（`HAL_UART_Transmit_IT` + TC 完成信号量 + 每 UART 发送互斥，等待期间让出 CPU）；现场 36s 纯心跳窗口复测**闪烁消失、用户确认通过**；排查期临时 RTT 探针已回收** |
+| `doc/19_新疆费显协议` | 新疆费额显示器协议接入记录（**协议文档 = PDF 全文「费额显示器通讯协议 2020 年」22 页**，桌面另有 2024-04-16 摘录版 `.md`；`FF DC` + **长度 = 整帧总长** + 命令 + BCC；**15 命令**（含 `'D'` 行/全屏、`'G'`/`'H'`/`'Z'`/`'P'`、**`0xCD` 字体大小〔2026-11-06 用户新增，见 §2.8〕**；`'B'` 不实现）；帧长 **5~106**（'T' 10+16N N≤6、'D' 全屏 7+16N N=2~6，**PDF §5.2 现场采样 = 103B 6 行**）；`'T'`/`'D'` 严格 16 字节/行、RGB≥128 位掩码、亮度 0=自动/1~255→8 档、**字号随 0xCD 运行态（默认 FONT_16；00 走 FONT_SELF_ADAPT）**、心跳 15s 维护屏 `XJ_FAULT_SCREEN`、`'D'/'C'/'Z'/'P'` 回 5B 应答；**绑 RS485 + RS232 双槽、自备两槽 `RB_PROVIDE_WEAK` 槽体**（单协议目标必需，见下）；与四川治超 `0xFF` 首字节重叠 → 四重隔离免 EIDE 互斥；队列 1668B 置 CCMRAM；**§2.1 = 调度框架掩码 32→64**；`'B'`/维语/彩色行出处为待确认缺口） |
+| `doc/20_LDI到四川ETC协议转义` | **LDI → 四川 ETC 协议转义（镜像）**（2026-10-15）：LDI 命令成功执行 → 翻译为四川 ETC 帧从 RS485 + RS232 双口同发（供总线纯监听设备解析）；weak 钩子接入层级、事件→出站帧映射表、默认决策 6 条、EIDE 源文件开关、依赖（须同编 LDI + 四川 ETC）、已知限制与验证步骤、**§11 现场排查记录（心跳与「屏幕闪烁」，2026-10-15）：第一轮软件路径逐行排除（心跳不写显存）、第二轮 5 探针部署、第三次观测（纯心跳窗口 36s 仍闪 + 与心跳发射 1:1，判别收口为「电气路径」、削弱「帧触发显示路径」）、第四次观测（**闪屏对象现场确认 = 本机 HUB75 LED 模组（1-263 32×32 1×1）** ⇒ 对端/监听侧屏分支作废，机制收敛为「本机电气耦合」，列三子机制 A1 供电/地耦合 · A2 串扰耦合 · A3 面板对共模敏感 + 实验 E1~E5（E1 拔总线线缆最优先、E2 形态/次数、E3 单口隔离补丁待批准、E4 示波器、E5 供电整改）；GPIO 速度档查证 = UART TX 三脚全 VERY_HIGH、RS485 DE=LOW、HUB75 全 MEDIUM/LOW）；并确认 16:04 构建**含 `dev_display_1_263.c`（32×32）** ⇒ 本机屏确有扫描信号；**第五~六次观测（2026-10-15 晚）= 根因定位与结案**：根因 = `pl_uart_send` 原 `HAL_UART_Transmit` 轮询忙等（3B@9600≈3.1ms/口、双口≈6.25ms 不让出 CPU）饿死 FreeRTOS Timer 守护任务（优先级 2），而 TIM3 行同步 `osEventFlagsSet`（FromISR）经 `xTimerPendFunctionCallFromISR` 投递到该任务中转 ⇒ 发送窗口内 `scan_task` 停摆 ≈6ms、末行被 OE 多点亮 ⇒ 闪；修复 = UART TX 中断化（`HAL_UART_Transmit_IT` + TC 完成信号量 + 每 UART 发送互斥，等待期间让出 CPU）；现场 36s 纯心跳窗口复测**闪烁消失、用户确认通过**；排查期临时 RTT 探针已回收**；**§12 = 日志差异分析与修复（2026-10-26）：老（115200 抓包）/新（9600 抓包）帧级对照 → 老版本恒 56B + `_` 分隔、新版本变长 + 数据区 `0x0A`；按 1D 文档定长字段修复（全屏 56B / 单行 14B，`0x0A`→`_`），宿主三模型复现：新日志 `naive_0a` 0/27 → 修复后 27/27，老日志 14/14 逐字节不变** |
 | `doc/21_广西费显协议` | 广西费显协议（`AA + addr + BB + 双字节命令 + data + FF`，源项目 9K10712700）接入记录（**8 组命令码 / 10 条逻辑命令**：`51 54` 显示（`0xFF` 定界、文本 ≤192B、`[5]` 累加和 v1 不校验）、`4B 4C` 亮度 0~3→8/6/4/2、`4B 5A` 灯组六三元组、`56 4F` 礼貌语/收费语音（按分格式化）、`01 01` 全屏、`02 02` 版本、`03 03` 开机界面（103B 6×16B、仅运行态；**不注册专属默认画面**——未设置时显示项目通用默认画面「欢迎行驶 / 高速公路」，到期恢复同口径）、`04 04` 字体字号；**回 `0x1B` 的命令 = 51 54 / 4B 4C / 4B 5A / 56 4F / 03 03，原路回**；屏体 192×96 + `dev_display_1_969.c`；绑 RS485+RS232 双槽、**自备两槽 `RB_PROVIDE_WEAK` 槽体**；队列/帧缓冲/任务栈 CCMRAM 实测 2056B；`0xAA` 三槽唯一 → 免 EIDE 互斥；**EIDE `Base` 基线排除、`Debug` 已编入**（2026-10-20 落盘，点选配方见 doc/21 §5）） |
 
 > **⚠ 仓库纪律（2026-10-13 用户裁决）：仓库内已移除 `.analysis/` 目录，禁止创建或使用 `.analysis/`。**
@@ -335,7 +338,7 @@ SRAM (128KB, 0x20000000) — Debug 全协议构建 **129080B / 131072B（98.5%�
 ├─ ucHeap           **36KB** FreeRTOS heap_4（**2026-09-17 起**：23 个常驻任务栈 + TCB 与空闲/定时器内核缓冲已下沉 CCMRAM，堆只需承载「没静态化的任务」——`init_task`/`half_sec_task`/LwIP 自带任务/通道监听任务/每连接任务/惰性自检任务；启动期峰值余量 **23480B**，账见 06/04 §8）
 ├─ 协议 RB          RJ45 **1536** / RS485 **768** / RS232 **768**（三槽 provide）
 ├─ UART DMA         RS485/RS232 各 **1280**（乒乓 640×2；无 RS232_1 DMA）
-├─ 帧 queue 静态    IAP2 / LDI4 / QH3 / RLS2 / AH3 / SC_ETC3 / SC_MTC3 / SC_OL3 / SD3 / GZ3 / YN3 / ANHUI3 / GZ_OL3 / **YN_OL3** / **MM3** / **XJ3**（不占 ucHeap；**CQ 与 GZ_OL、YN_OL、MM、XJ 队列例外置 CCMRAM**）
+├─ 帧 queue 静态    IAP2 / LDI4 / QH3 / RLS2 / AH3 / SC_ETC3 / SC_MTC3 / SC_OL3 / SD3 / GZ3 / YN3 / ANHUI3 / GZ_OL3 / **YN_OL3** / **MM3** / **XJ3**（不占 ucHeap；**数据缓冲在 CCMRAM 的例外 = GZ_OL、YN_OL、MM、XJ**——CQ 已于 2026-10-21 移入 SRAM，见下方 CCMRAM 小节「例外 1」）
 ├─ app_scroll 槽位  s_slots[4] **360B** + 事件/双互斥/任务句柄 16B（2026-09-08 ④a/⑤ 起 376B；scroll_task 栈 1KB **静态落 CCMRAM**——惰性创建但全生命周期只建一次）
 ├─ RTT               **SEGGER RTT 底层保留/已恢复**（2026-09-29 第二轮；`_acUpBuffer` 1KB + `_acDownBuffer` 16B + `_SEGGER_RTT` 控制块 168B = **1208B**）；W25 sec、s_dma_bounce 等
 └─ _user_heap_stack newlib + MSP 预留（链接期下限 512B + 2KB，2026-09-04 由 1KB+2.5KB 收紧）
@@ -372,14 +375,17 @@ CCMRAM (64KB, 0x10000000, NOLOAD) — **41324B / 65536B（63.1%）**（Makefile 
 ├─ pixel_map / hub75_buff / row_dst / 模组查表   **显存与查表**
 │   1-263（224×64）：pixel_map 14336 + hub75_buff 14336 + row_dst 128 + g_bsrr 768 = **29568B**
 │   22-1703（224×64，1/4 扫）：14336 + 14336 + 128 + 合并表 2848 = **31648B**（`DISP=22_1703` 口径；两模组不可同编）
-│   22-1665（16×16 双色 / 每组 4 条数据线 × 8 片静态）：链段落点表 `_22_1665_chain_dst[4M][128]`（M = 模块总数；1×1 = 1024）+ pixel_map 256M + 帧状态数组（= `hub75_buff`，1B/时钟位/组，长 128M）128M + 合并写表（模型 B：8×2 槽×16 状态×组数 = 256·MODULE_COLS）= **模型 B 通式 `1408M + 256·COLS`**（1×1 = **1664B**、1×2 = **3328B**、**8×2 = 23040B**）；历史模型 A（`HUB_WIRING=1`，**已随第二十九轮删除**）= `1408M + 384`（1×1 = 1792B）；**上限口径（2026-10-13 起）= 无自设预算 + 0 条编译期断言**（契约注释 ① `2·COLS ≤ HUB75_CHANNEL_MAX = 10` ⇒ COLS ≤ 5、② 本模组数组 ≤ 64KB；约束 = 注释契约 + doc/01 §0.3；历史口径「兼容 560B / 探针 8/9 态 1888B」已随设施删除，见 doc/01 附录 A）。**全片实测**（`PROTO=ALL` `DISP=22_1665`）：1×2 口径（第二十七轮）= `.ccmram 39164B`（本模组 3328）；8×2 口径（第三十二轮）= `.ccmram 58876B`（本模组 23040，余 6660B）；**工作区当前宏值 8×4 = 128×64（2026-10-08 用户确认屏体即此几何、宏值不动）= 本模组 46080B ⇒ `PROTO=ALL` 链接期溢出 17700B / `PROTO=CQ` 溢出 15444B（2026-10-08 实测；预存状态），任何 make 口径都装不下** —— **日常构建以 EIDE 为主**（〔2026-10-08 当时口径〕当日 Debug 选择含本模组 + 8×4 实测 `.ccmram 60844B` 链接通过；**2026-10-13 target 重组后 Base/Debug 基线不编任何显示驱动**，要用 22_1665 按 `doc/构建开关总表.md` §7.2 第 8 条点选）；非显示部分 = CQ 6377 + GZ_OL 1136 + YN_OL 1152 + 工作区静态任务栈 + 对齐——**as-built 与历史轮次见 doc/01 §0 / 附录 A（A.20 = 第三十四轮，2026-10-08 落见同文档新增小节）**）
+│   22-1665（16×16 双色 / 每组 4 条数据线 × 8 片静态）：链段落点表 `_22_1665_chain_dst[4M][128]`（M = 模块总数；1×1 = 1024）+ pixel_map 256M + 帧状态数组（= `hub75_buff`，1B/时钟位/组，长 128M）128M + 合并写表（模型 B：8×2 槽×16 状态×组数 = 256·MODULE_COLS）= **模型 B 通式 `1408M + 256·COLS`**（1×1 = **1664B**、1×2 = **3328B**、**8×2 = 23040B**）；历史模型 A（`HUB_WIRING=1`，**已随第二十九轮删除**）= `1408M + 384`（1×1 = 1792B）；**上限口径（2026-10-13 起）= 无自设预算 + 0 条编译期断言**（契约注释 ① `2·COLS ≤ HUB75_CHANNEL_MAX = 10` ⇒ COLS ≤ 5、② 本模组数组 ≤ 64KB；约束 = 注释契约 + doc/01 §0.3；历史口径「兼容 560B / 探针 8/9 态 1888B」已随设施删除，见 doc/01 附录 A）。**全片实测**（`PROTO=ALL` `DISP=22_1665`）：1×2 口径（第二十七轮）= `.ccmram 39164B`（本模组 3328）；8×2 口径（第三十二轮）= `.ccmram 58876B`（本模组 23040，余 6660B）；**工作区当前宏值 8×4 = 128×64（2026-10-08 用户确认屏体即此几何、宏值不动）= 本模组 46080B ⇒ `PROTO=ALL` 链接期溢出 17700B / `PROTO=CQ` 溢出 15444B（2026-10-08 实测；预存状态），任何 make 口径都装不下** —— **日常构建以 EIDE 为主**（〔2026-10-08 当时口径〕当日 Debug 选择含本模组 + 8×4 实测 `.ccmram 60844B` 链接通过；**2026-10-13 target 重组后 Base/Debug 基线不编任何显示驱动**，要用 22_1665 按 `doc/构建开关总表.md` §7.2 第 8 条点选）；非显示部分 = GZ_OL 1136 + YN_OL 1152 + 工作区静态任务栈 + 对齐（**CQ 6377 自 2026-10-21 起在 SRAM，不再计**）——**as-built 与历史轮次见 doc/01 §0 / 附录 A（A.20 = 第三十四轮，2026-10-08 落见同文档新增小节）**）
 ├─ RTOS 任务栈 / TCB **25340B**（2026-09-17 堆修复轮新增）：23 个「只创建一次」任务经
 │   `Platform/Inc/pl_task_static.h` 静态落 `.ccmram`（22×1KB + 1×512B 栈 + 23×100B StaticTask_t）；
 │   另有内核空闲/定时器任务缓冲 1736B（`app_boot.c` 强定义覆盖 cmsis_os2.c 的 `__WEAK`，
 │   `vApplicationGetIdleTaskMemory`/`vApplicationGetTimerTaskMemory`）——合计 **27076B**；
 │   `nm` 实证 25 个静态栈全在 `0x1000_xxxx`；CPU 独占访问、不经 DMA，放置安全（doc/06-04 §8）
-├─ 例外 1（2026-08-20）：CQ 协议帧队列/缓冲 **6377B**（s_cq_queue_buf 3156 + queue_cb 80 +
-│   任务帧缓冲 1052 + JSON/文本缓冲 2089；SRAM 全协议构建余量不足，CPU 独占访问无 DMA）
+├─ 例外 1（2026-08-20 立项 → **2026-10-21 撤销**）：CQ 协议数据缓冲 **6377B** 原置 CCMRAM，
+│   **现改置普通 SRAM**（s_cq_queue_buf 3156 + queue_cb 80 + 任务帧缓冲 1052 + JSON/文本缓冲
+│   2089）；原因 = 1-577 改 3×4（192×128）后 CCM 需求 68,700B 超预算 3,164B，用户裁决保留
+│   重庆模块、按「CCM 优先给显存」把 CPU 独占数据缓冲搬回 SRAM（EIDE Debug 实测 CCM 60,532B /
+│   余 5,004B、SRAM 116,812B / 余 14,260B，doc/06-04 §8.4.9）。CQ 两个任务栈 + TCB 仍在 CCMRAM
 ├─ 例外 2（2026-09-14）：贵州治超（GZ_OL）队列/控制块/任务帧缓冲 **1136B**（792 + 80 + 264；
 │   `PROTO=ALL` 口径 SRAM 余量仅数百 B 放不下；CPU 独占访问无 DMA）
 ├─ 例外 3（2026-09-17）：云南治超（YN_OL）队列/控制块/任务帧缓冲 **1152B**（801 + 80 + 267 +
@@ -429,6 +435,7 @@ CCMRAM (64KB, 0x10000000, NOLOAD) — **41324B / 65536B（63.1%）**（Makefile 
 │  Device/  (dev_*)                                                │
 │  设备抽象：OCP 虚表封装硬件差异                                  │
 │  Display/  Storage/  Comm/  Network/  IO/  Config/               │
+│  TrafficLight/  FlashLight/  (one backend each)                  │
 │                                                                  │
 │  依赖：Platform/ + Kernel/ (通过 pl_* 接口操作硬件)              │
 ├──────────────────────────────────────────────────────────────────┤
@@ -535,7 +542,7 @@ pl_sys (SystemClock_Config, delay, reset)
 | 1-pl | pl | `pl_hub75_init` | `pl_hub75.c` | HUB75 GPIO |
 | 2-dev | dev | `dev_display_init` | `dev_display.c` | HUB75 引脚 + DBG 冻结 |
 | 2-dev | dev | `dev_display_1_577_init` | `dev_display_1_577.c` | 1-577 模组实例注册（备用） |
-| 2-dev | dev | `dev_display_1_543_init` | `dev_display_1_543.c` | **1-543 模组实例注册**（P5-8S 320×160 / 料号 `1000000543`，64×32 单模块，1/8 扫，2 通道；列驱动 ICN2037BP ×8/数据线 = 128 bit/扫描线 + 行驱动 URC7258D 8 路行扫描；几何与 1-577 相同，**差异只在 16 bit 链段 → 物理区块的排列**（`_1_543_chain_seg[8]`，**2026-11-10 实机确认默认排列「高行带整行 → 低行带整行」正确 = as-built**，候选 B/C 已否证）；**`Debug` 当前编入本文件**（`dev_display_1_577.c` 已排除）；排布判读/候选表/EIDE 收录见 `doc/01_显示系统/1-543模组驱动构建记录.md`） |
+| 2-dev | dev | `dev_display_1_543_init` | `dev_display_1_543.c` | **1-543 模组实例注册**（P5-8S 320×160 / 料号 `1000000543`，64×32 单模块，1/8 扫，2 通道；列驱动 ICN2037BP ×8/数据线 = 128 bit/扫描线 + 行驱动 URC7258D 8 路行扫描；几何与 1-577 相同，**差异只在 16 bit 链段 → 物理区块的排列**（`_1_543_chain_seg[8]`，**2026-11-10 实机确认默认排列「高行带整行 → 低行带整行」正确 = as-built**，候选 B/C 已否证）；**EIDE 编入状态以 `.eide/eide.yml` 现状为准**（`Base` 尚未把本文件列入排除表 ⇒ `Base` 会编入它；`Debug` 当前把它排除 = 无显示驱动）；排布判读/候选表/EIDE 收录见 `doc/01_显示系统/1-543模组驱动构建记录.md`） |
 | 2-dev | dev | `dev_display_1_260_init` | `dev_display_1_260.c` | 1-260 模组实例注册（备用，Makefile/EIDE 均已排除） |
 | 2-dev | dev | `dev_display_1_969_init` | `dev_display_1_969.c` | 1-969 模组实例注册（备用） |
 | 2-dev | dev | `dev_display_1_263_init` | `dev_display_1_263.c` | 1-263 模组实例注册（P6 32x32；**224×64** = 7 行 × 32 / 2 列 × 32；Makefile 默认口径 `DISP=1_263`；**EIDE Base/Debug 基线排除本文件**——要用时在 GUI 取消排除，见 `doc/构建开关总表.md` §7.2） |
@@ -546,7 +553,9 @@ pl_sys (SystemClock_Config, delay, reset)
 | 2-dev | dev | `dev_eth_init` | `dev_eth.c` | ETH MAC + DP83848 PHY |
 | 2-dev | dev | `dev_rs485_init` | `dev_rs485.c` | RS485 RE 方向回调注入 |
 | 2-dev | dev | `_app_board_net_cfg_storage_init` | `Application/Src/Config/app_board_net_cfg.c` | 内部 Flash ops 绑定 (Sector 1) |
-| 2-dev | dev | `dev_io_ctrl_init` | `dev_io_ctrl.c` | 车道灯/闪光灯 GPIO 初始化 |
+| 2-dev | dev | `dev_traffic_light_default_init` / `dev_traffic_light_dry_node_init` | `DefaultTL.c` / `DryNode.c` | **车道灯后端注册 + 上电默认红灯**（两后端**二选一编译**，与显示驱动同一点选方式）：`DefaultTL` = PD14 推挽输出写低（低 = 红）；`DryNode` = PE12/PE11/PE10 逐脚「写灭电平 → 摘 EXTI → 切推挽输出」后点亮红灯（**极性由 `_DRY_NODE_ACTIVE_LOW` 单一开关决定：当前文件值 0 = 高有效 = 引脚高点亮；1 = 低有效**） |
+| 2-dev | dev | `dev_flash_light_default_init` | `DefaultFL.c` | **黄闪后端注册 + 上电默认灭**（PD15 推挽输出写低） |
+| — | — | `dev_io_ctrl_init`（**无 initcall**） | `dev_io_ctrl.c` | 空实现（仅为兼容既有头文件声明）；原「写低 PD14/PD15」已删除，避免覆盖后端启动灯态 |
 | 2-dev | dev | `dev_key_init` | `dev_key.c` | EXTI 中断回调注册 (SW1~SW3, TEST) |
 | 3-post | — | （空） | — | 预留 |
 
@@ -578,10 +587,10 @@ pl_sys (SystemClock_Config, delay, reset)
 | 3-app | app | `app_uart_baud_init` | `Application/Src/app_uart_baud.c` | DIP1 波特率选择（RS232+RS485 同步切换） |
 | 3-app | app | `gz_ol_proto_init` | `Application/Src/ProtocolParser_GuiZhou_Overload/app_gz_ol_proto.c` | 贵州治超屏协议自注册（RS485+RS232；"TCLY" 帧族 8 命令；队列 1136B 置 CCMRAM；上电三行绿字由 `app_gz_ol_proto_default.c` 注册） |
 | 3-app | app | `rls_module_init` | `Application/Src/RLS/app_rls.c` | RLS 协议自注册（RS485） |
-| 3-app | app | `xj_proto_init` | `Application/Src/ProtocolParser_XinJiang/app_xj_proto.c` | **新疆费额显示器协议自注册**（**协议文档 = PDF 全文「费额显示器通讯协议 2020 年」22 页**，桌面摘录版 `.md` 为旧口径；帧 `FF DC` + **长度(1B) = 整帧总长** + 命令字(1B ASCII) + 载荷 + BCC(1B，除自身外全字节 XOR)，帧长 **5~106**、无转义、**入向无应答要求但 `'D'/'C'/'Z'/'P'` 须回 5B 应答**；**14 命令** `'T' 'O' 'D' 'E' 'F' 'G' 'H' 'J' 'K' 'Z' 'P' 'V' 'S' 'C'`（`'B'` 下载位图 `FE DB`+双字节长度 1093 不实现，待厂商确认）；**绑 RS485 + RS232 双槽两独立 mask**（同一 probe/同一队列），**自备两槽 `RB_PROVIDE_WEAK(rb_provide_rs485/rs232, RB_SIZE_*)` + acquire**（↔ 2026-10-12 现场教训：原「只 acquire 不 provide」在「IAP+LDI+新疆」单协议目标下两槽皆无提供者 → 模块静默不注册 + 串口通道被门控跳过 → 上位机发帧零反应**）；禁绑 `CH_ID_RS232_1`；`'T'`/`'D'` 严格 16 字节/行（GBK 跨 16B 边界整字让位；先清屏、FONT_16/FONT_ST、x=0/y=行号×16；`'D'` 23B 形态只改指定行不清屏、全屏 7+16N 形态先清黑）、颜色 = RGB 各 ≥128 位掩码（与 `display_color_t` 恒等）、亮度 0 = 恢复光敏自动 / 1~255 → 8 档（非 0 挂起光敏任务）、心跳 15s 超时红字「系统维护中」居中（**开关 `XJ_FAULT_SCREEN` 默认 1**；500ms 队列节拍不新建任务；收到任意有效帧即解除并清屏一次）、`'V'` 文本直送语音板（忽略音色）、`'S'` 按帧长 12/17/18/8 四形态（报价 1/2/3 拼中文句 + §4.4 预制文案 8 条）；队列体/cb/任务帧缓冲 + 任务栈/TCB 落 CCMRAM（1668B）；与四川治超 `0xFF` 首字节重叠 → 「第二字节 `0xDC` + 长度 ≤106 + 命令字白名单 + BCC」四重隔离、**免 EIDE 互斥、不属 `{` 帧族**；详见 doc/19） |
+| 3-app | app | `xj_proto_init` | `Application/Src/ProtocolParser_XinJiang/app_xj_proto.c` | **新疆费额显示器协议自注册**（**协议文档 = PDF 全文「费额显示器通讯协议 2020 年」22 页**，桌面摘录版 `.md` 为旧口径；帧 `FF DC` + **长度(1B) = 整帧总长** + 命令字(1B ASCII) + 载荷 + BCC(1B，除自身外全字节 XOR)，帧长 **5~106**、无转义、**入向无应答要求但 `'D'/'C'/'Z'/'P'` 须回 5B 应答**；**15 命令** `'T' 'O' 'D' 'E' 'F' 'G' 'H' 'J' 'K' 'Z' 'P' 'V' 'S' 'C' 0xCD`（`'B'` 下载位图 `FE DB`+双字节长度 1093 不实现，待厂商确认；**`0xCD` 字体大小 = 用户新增 2026-11-06：Len=6、`[4]` 00 自适应/01 16/02 24/03 32**）；**绑 RS485 + RS232 双槽两独立 mask**（同一 probe/同一队列），**自备两槽 `RB_PROVIDE_WEAK(rb_provide_rs485/rs232, RB_SIZE_*)` + acquire**（↔ 2026-10-12 现场教训：原「只 acquire 不 provide」在「IAP+LDI+新疆」单协议目标下两槽皆无提供者 → 模块静默不注册 + 串口通道被门控跳过 → 上位机发帧零反应**）；禁绑 `CH_ID_RS232_1`；`'T'`/`'D'` 严格 16 字节/行（GBK 跨 16B 边界整字让位；先清屏、FONT_ST、**字号随 0xCD 运行态（默认 FONT_16；固定档 x=0/y=行号×字号，自适应档整帧拼接一次 FONT_SELF_ADAPT、`'D'` 行显示 16 网格锚点 + 16px 槽；维护屏跟随 0xCD 字体状态）**；`'D'` 23B 形态只改指定行不清屏、全屏 7+16N 形态先清黑）、颜色 = RGB 各 ≥128 位掩码（与 `display_color_t` 恒等）、亮度 0 = 恢复光敏自动 / 1~255 → 8 档（非 0 挂起光敏任务）、心跳 15s 超时红字「系统维护中」居中（**开关 `XJ_FAULT_SCREEN` 默认 1**；500ms 队列节拍不新建任务；收到任意有效帧即解除并清屏一次）、`'V'` 文本直送语音板（忽略音色）、`'S'` 按帧长 12/17/18/8 四形态（报价 1/2/3 拼中文句 + §4.4 预制文案 8 条）；队列体/cb/任务帧缓冲 + 任务栈/TCB 落 CCMRAM（1668B）；与四川治超 `0xFF` 首字节重叠 → 「第二字节 `0xDC` + 长度 ≤106 + 命令字白名单 + BCC」四重隔离、**免 EIDE 互斥、不属 `{` 帧族**；详见 doc/19） |
 | 3-app | app | `_factory_test_init` | `Application/Src/app_factory_test.c`（标准版）/ **`Application/Src/app_factory_test_mm.c`（缅甸版，历史口径 `FACTORY=MM`；EIDE 侧现由 target 点选控制——Base/Debug 基线编标准版，见 `doc/构建开关总表.md` §7.2 第 5 条）** | 出厂检测 monitor（**两文件二选一编译**，同名对外符号 ⇒ 同编即链接报 `multiple definition`）；标准版 = TEST 键 11 步序列；**缅甸版 = TEST 键切换 0x0A ⇄ 0x0B 箭头落点**（见 doc/16 §13） |
 | 3-app | app | `ah_mqtt_module_init` | `Application/Src/AH_MQTT/ah_mqtt.c` | 已注释，未启用 |
-| 4-post | — | （空） | — | 预留 |
+| 4-post | dev | `_dry_node_default_state_assert` | `Device/TrafficLight/DryNode.c` | **干节点后端上电默认态的「最后写入」保证**（仅 `DryNode.c` 编入时存在）：先按目标电平写 ODR → 三路恢复推挽输出 → `apply(RED)`；在 sw 段最后一级执行，晚于缅甸 `mm_apply_init()`（`sw_app` 级）等二次接管 ⇒ `sw_board_init()` 结束时稳态恒为「红灯点亮电平 + 两箭头熄灭电平」（**当前文件值 0（高有效）口径 = PE12 高 / PE11、PE10 低；1（低有效）则反之**）；无人干涉时同值重写、零电平变化。`DefaultTL` 不注册本级 |
 
 ### initcall 实现原理
 
@@ -843,17 +852,17 @@ struct dev_display {
 | **`dev_display_22_1703.c`**（`2200001703`） | 宏当前为 **224×64**（7×32 / 4×16）；**用户 WIP——宏可被改成 1×1 = 32×16**（该态 `.ccmram` 39164→11420，差值 27744B 可反推板上镜像几何） | **1/4**，2 通道/模块（总 **8**） | 31648B（1×1 态 3904B） | `make DISP=22_1703` 选编（历史）；**EIDE Base/Debug 基线排除本文件**（2026-09-16 起不再作为现成口径，要用时在 GUI 取消排除 + 窄口径，见 `doc/构建开关总表.md` §7.2 第 9 条） |
 | **`dev_display_22_1665.c`**（`2200001665`） | **16×16 双色**（4 条数据线 × 每模块每线 128 位 = 512 LED = 256 像素 × 2 die）；**几何宏控**：`_22_1665_MODULE_ROWS` / `_22_1665_MODULE_COLS`（**改屏体尺寸只改这两个**）+ 单模块像素宏（16×16）→ 屏面、**每帧时钟 = 128 × MODULE_ROWS**，**语义同兄弟驱动**；数据线表 `_22_1665_lines[5][4]` 恒 5 组 × 4 行（**与模块数无关**），**链段 = 模块 × 线、区域自动推导**，组 0 = R1/G1/R2/G2（现场逐脚定标）、**组 1 = R3/G3/R4/G4 = PB8/PB9/PE1/PE2**；**接线模型 = 模型 B（每列一口独立线，2026-09-17 第二十七轮落地、第二十九轮删去模型 A 后为唯一形态）**；现场 A/B 开关 `_22_1665_CHAIN_HEAD_IS_MODULE0`（默认 0；组内横向链首），测试矩阵见 doc/01 §0.10/§0.11 | **静态 1 扫**，**每段 128 位 = 8 片 MBI5034B**；换屏标定用**归档的旧驱动**（探针 7/8/9，见 doc/01 §0.3 / 附录 A.8） | **模型 B `1408M + 256·COLS`**（1×1 = **1664B**、1×2 = **3328B**、**8×2 = 23040B**：`chain_dst` 1024M + pixel_map 256M + 状态 128M + 合并写表 256·COLS；**上限（2026-10-13 起）= 无自设预算 + 0 条编译期断言**（契约注释 ① 通道表 `2·COLS ≤ HUB75_CHANNEL_MAX = 10` ⇒ COLS ≤ 5、② 本模组数组 ≤ 64KB；其余约束 = 注释契约 + doc/01 §0.3）—— 越限后果：COLS ≥ 6 零告警编过（-O3 越界 UB 告警）、其余错几何静默编过；本模组自身超 64KB 与整片超区域均由链接期兜底）；历史模型 A `1408M + 384`（已删）。驱动对象实测：1×1 1664 / 1×2 3328 / 2×2 6144 / 8×2 23040 / **8×4 46080 B** | `make DISP=22_1665` 选编（历史）；**EIDE Base/Debug 基线排除本文件**——要用时在 GUI 取消排除（窄口径配方见 `doc/构建开关总表.md` §7.2 第 8 条）；**2026-09-17 现场确认显示正常**（as-built 与「改分辨率」步骤见 doc/01 §0 / §0.9；**工作区当前宏值 = 8×4 = 128×64（2026-10-08 用户确认屏体即此几何）⇒ make 的 ALL/CQ 两口径链接期溢出 17700B / 15444B（实测）—— 日常构建以 EIDE 为主**） |
 | `dev_display_1_543.c`（`1000000543`） | **工作区当前宏值 3×3 = 192×96**；单块口径 1×1 = 64×32 | 1/8，2 通道/模块（3×3 总 **6**；1×1 总 2） | 3×3 = **36864B**（2 × 18432）；1×1 = **4096B**（2 × 2048）。`g_bsrr` 1152/384B + `row_base` 192/64B + `seg_idx` 8B 在 SRAM | **新增（2026-11-10）**：P5-8S 320×160 64×32，列驱动 ICN2037BP（16 通道，8 颗/数据线 = 128 bit/扫描线）、行驱动 URC7258D（8 路行扫描）；几何与 1-577 相同，**差异只在「16 bit 链段 → 物理区块」的排列**（`_1_543_chain_seg[8]`，**默认「高行带整行 → 低行带整行」已实机确认正确 = as-built**，候选 B/C 否证；as-built 摘要见 doc/01 的 1-543 记录 §7）；EIDE **`Debug` 已编入本驱动**（`dev_display_1_577.c` 已排除），**`Base` 尚未排除本文件**（需用户在 GUI 勾选，见同记录 §8） |
-| `dev_display_1_969.c`（`1000000969`） | 192×96（3×3） | 1/8，2 通道/模块（总 6） | 38208B | 备用；**`Base` 排除**；2026-10-15 ~ 2026-10-21 曾作 `Debug` 现场调试显示驱动；**2026-11-10 起 `Debug` 编入 `dev_display_1_543.c`**；以 `.eide/eide.yml` 现状为准 |
-| `dev_display_1_577.c`（`1000000577`） | 192×96（3×3） | 1/8，2 通道/模块（总 6） | 38208B | 备用；EIDE Base/Debug 基线排除 |
+| `dev_display_1_969.c`（`1000000969`） | 192×96（3×3） | 1/8，2 通道/模块（总 6） | 38208B | 备用；**`Base` 排除**；2026-10-15 ~ 2026-10-21 曾作 `Debug` 现场调试显示驱动（**2026-10-21 起 `Debug` 改编 `dev_display_1_577.c`**；**2026-11-10 起 `Debug` 改编 `dev_display_1_543.c`**）；以 `.eide/eide.yml` 现状为准 |
+| `dev_display_1_577.c`（`1000000577`） | **当前工作区 1×1 = 64×32**；历史 3×4 = 192×128、3×3 = 192×96 | 1/8，2 通道/模块（1×1 总 2；3×4 时 8；3×3 时 6） | 1×1 = **4096B**（仅两块整屏缓冲；`g_bsrr` 384 + `row_dst` 64 在 SRAM）；历史 3×4 = 49152B（`g_bsrr` 1536 + `row_dst` 256 亦在 SRAM）、3×3 = 38208B（含两张表） | 备用；EIDE Base/Debug 基线排除（**2026-10-21 ~ 2026-11-10 曾为 `Debug` 唯一编入的显示驱动**；当前以 `.eide/eide.yml` 现状为准） |
 | `dev_display_1_260.c` | 32×32（单模块） | 1/8 | 2560B | 备用；EIDE Base/Debug 基线排除（任何口径均未编入） |
 | `dev_display_p20.c` | 128×32（8×16 / 4×8） | 静态 1 扫 | 9792B | 未编入任何构建；EIDE Base/Debug 基线排除 |
 
 **硬约束：显示模组互斥（`1_263` / `22_1703` / `22_1665` 三选一）**——三模组显存
-（29568 / 31648 / 1792B）+ CQ 6377 + GZ_OL 1136 + YN_OL 1152 合计超 64KB CCMRAM（且双实例先后
+（29568 / 31648 / 1792B）+ GZ_OL 1136 + YN_OL 1152 合计超 64KB CCMRAM（CQ 6377B 原亦计入，2026-10-21 起已移入 SRAM）；且双实例先后
 `dev_display_register`，活动屏由链接序决定）→〔历史〕原 Makefile 用 `DISP` 开关三选一（**已随 Makefile 移除**）；**现由 EIDE target 的 `excludeList` 表达同一语义（配方见 `doc/构建开关总表.md` §7）**
-（默认 `1_263` 保持现状；非法值 `$(error)`）。**EIDE 现态（2026-11-10 核对，以 `.eide/eide.yml` 为准）**：显示驱动共 **8 个**文件（原 7 个 + 新增
-`dev_display_1_543.c`）——**`Debug` 编入 `dev_display_1_543.c`（工作区宏值 3×3 = 192×96），其余 7 个仍排除**；
-**`Base` 已排除 7 个原驱动，但 `dev_display_1_543.c` 尚未列入其排除表 ⇒ `Base` 现也会编入它**
+（默认 `1_263` 保持现状；非法值 `$(error)`）。**EIDE 现态（以 `.eide/eide.yml` 为准）**：显示驱动共 **8 个**文件（原 7 个 + 新增
+`dev_display_1_543.c`）——**`Debug` 当前把 8 个驱动全部列入排除表（无显示口径）**，
+`Base` 排除 7 个原驱动但**尚未排除 `dev_display_1_543.c` ⇒ `Base` 会编入它**
 （与「`Base` = 基线不含任何显示驱动」不符；需用户在 EIDE GUI 勾选后 `Reload Project`，
 仓库内 yml 未改，见 `doc/01_显示系统/1-543模组驱动构建记录.md` §8）。
 ① 显示驱动一律互斥（同编 = 双实例注册 + CCM 超）；② 「按需点选」，切模组须同步改排除表并 **EIDE: Reload Project**。
@@ -942,12 +951,19 @@ app_key key_poll_task (20ms) → 轮询 GPIO 实际电平确认释放
 
 ### IO 控制 (`dev_io_ctrl.c`)
 
-`hw_dev_initcall` 初始化 GPIO 输出（PD14 车道灯、PD15 闪光灯），确保启动时均为低电平。
+对外**兼容入口**（签名不变，13 处协议/测试调用点零改动）——实际驱动已下沉到设备域
+（`Device/TrafficLight/`、`Device/FlashLight/`），本文件不再直接操作 GPIO，也不再注册 initcall。
 
-| 函数 | GPIO | 功能 |
+| 函数 | 转发目标 | 语义 |
 |---|---|---|
-| `dev_io_lane_light(bool)` | PD14 | 车道灯开关 |
-| `dev_io_flash_light(bool)` | PD15 | 黄闪灯开关 |
+| `dev_io_lane_light(bool)` | `dev_traffic_light_apply(enable ? <通行灯位> : RED)` | `true` = 通行、`false` = 红灯（车道关闭）；**通行灯位按后端 `capability()` 选**：含 `GREEN` ⇒ 绿灯，不含 ⇒ 左箭头 |
+| `dev_io_flash_light(bool)` | `dev_flash_light_apply(enable)` | `true` = 亮、`false` = 灭 |
+| `dev_io_ctrl_init(void)` | —（空实现，**无 initcall**） | 仅为兼容既有头文件声明保留；**不得**在此写 PD14/PD15（会覆盖后端的启动灯态） |
+
+> 后端不支持的灯位按「忽略」处理。**通行语义在无 `GREEN` 能力的后端上映射为左箭头**：
+> `DryNode`（capability = `RED | ARROW_LEFT | ARROW_RIGHT`）下 `dev_io_lane_light(true)` ⇒
+> `DEV_TL_ARROW_LEFT`（PE11；当前 0（高有效）口径 = PE11 高、PE12/PE10 低），红叉仍是 `DEV_TL_RED`
+> （PE12）；`DefaultTL` 含 `GREEN` ⇒ 仍用绿灯（行为与改动前逐位一致）。
 
 ### 光传感器 (`dev_light_sensor.c`)
 
@@ -956,6 +972,81 @@ ADC1 采样光敏电阻分压（LDR：光越暗→电阻越大→ADC 值越高�
 **亮度范围限制**：`light_sensor_dev_t` 含 `min_level`/`max_level` 字段（默认 1~7），`dev_light_sensor_read()` 输出前按范围钳位。`app_light_sensor_init()`（`sw_app_initcall`）上电时调用 `dev_light_sensor_set_range(4, 7)`，将光敏自动调光限制在 4~7 级（满足出厂最低/最高亮度要求）。外部可通过 `app_light_sensor_set_range(min, max)` 运行时动态调整。
 
 `app_light_sensor_init`（`sw_app_initcall`）创建 1 秒周期的自动调节任务。
+
+## 车道灯 / 黄闪设备域 (`Device/TrafficLight/`, `Device/FlashLight/`)
+
+OCP 虚表基类 + 后端，**一个构建只编一个后端**（点选方式同显示驱动，配方见
+`doc/构建开关总表.md` §7.2）。基类恒编；无后端时全部 API 判空降级（无输出、不崩）。
+
+| 文件 | 角色 | 灯位 / 能力 | 引脚与极性 |
+|---|---|---|---|
+| `Device/Inc/dev_traffic_light.h` | 车道灯基类头：灯位位掩码 `DEV_TL_*` + API | — | — |
+| `Device/TrafficLight/TrafficLight.c` | **基类实现（恒编）**：注册 / 绝对态 / 单灯位 / 能力 / 状态 / **态势组 one-hot 互锁** | 按后端 `capability` 过滤 | — |
+| `Device/TrafficLight/DefaultTL.c` | 后端 1：单线（原红绿互斥方案） | `RED \| GREEN` | **PD14 推挽**：高 = 绿 / 低 = 红 |
+| `Device/TrafficLight/DryNode.c` | 后端 2：三路干接点 | `RED \| ARROW_LEFT \| ARROW_RIGHT` | **PE12 红 / PE11 左下箭头 / PE10 右下箭头**，推挽、无上下拉、低速；**极性由 `_DRY_NODE_ACTIVE_LOW` 单一开关（当前文件值 0 = 高有效 = 引脚高点亮；1 = 低有效）** |
+| `Device/Inc/dev_flash_light.h` | 黄闪基类头 + API | `DEV_FL_LAMP` | — |
+| `Device/FlashLight/FlashLight.c` | **黄闪基类实现（恒编）** | — | — |
+| `Device/FlashLight/DefaultFL.c` | 黄闪后端（单灯） | `DEV_FL_LAMP` | **PD15 推挽**：高 = 亮 |
+
+**API**：车道灯 `dev_traffic_light_register` / `_get` / `_apply(uint32_t mask)`（绝对态，后端不支持的位
+忽略）/ `_set(uint32_t lamp, bool on)`（读改写）/ `_capability()` / `_state()`；黄闪 `dev_flash_light_register`
+/ `_get` / `_apply(bool on)` / `_state()` / `_capability()`。
+
+**设备层互锁（one-hot，2026-11-11）**：`DEV_TL_RED` / `DEV_TL_ARROW_LEFT` / `DEV_TL_ARROW_RIGHT`
+是同一块灯板的三种态势图形，**同一时刻至多一个位有效**——策略在基类 `TrafficLight.c`，所有后端共享：
+
+- `apply(mask)`：先按后端 `capability` 过滤，再对态势组做归一化，多位时按
+  **`RED` > `ARROW_LEFT` > `ARROW_RIGHT`** 只保留一个（安全优先：故障态压过通行指示）；
+  `apply(0)` = 全灭（`DefaultTL` 单线无「灭」态，落在既有的「低 = 红」）。
+- `set(lamp,true)`：**先熄灭其余两个态势位**再点亮目标；`set(lamp,false)` 只清该位。
+- `state()` 返回归一化后的掩码（态势组至多一位），即后端实际收到的状态。
+- `DEV_TL_GREEN`（通行绿灯）**不属于态势组**：`DefaultTL` 用一根线的红/绿物理互斥承载它，
+  互锁不会清掉它（`dev_io_lane_light(true)` 的绿灯控制不受影响）；`DryNode` 无该能力 ⇒
+  `dev_io_lane_light(true)` 改落左箭头 `ARROW_LEFT`（PE11），红叉仍是 `RED`（PE12）。
+
+**上电默认灯态**（两个后端一致，按语义）= **红灯亮、两箭头灭**（车道关闭态，与原 PD14 低电平一致），
+由后端 `hw_dev_initcall` 建立（`DryNode` 的收尾 `apply(RED)` 经互锁落定为唯一态势）；
+`dev_io_ctrl_init` 不再插手。**物理电平由 `DryNode.c` 的 `_DRY_NODE_ACTIVE_LOW` 单一开关决定**：
+当前文件值 `0` = 高有效（与缅甸灯板 2026-09-28 定标一致）⇒ 红灯 = PE12 高 / 两箭头 = PE11、PE10 低；
+`1` = 低有效 ⇒ 电平全部反过来。**2026-11-11 J-Link 实测（本值 0）**：`GPIOE MODER = 0x01501555`
+（PE10/11/12 均为输出）、`GPIOE ODR = 0x00001006` ⇒ **PE12 = 1 / PE11 = 0 / PE10 = 0**——
+软件确实在驱动这三根脚；若现场量到「三脚全高」，测量点不在 MCU 引脚上（见本节末尾判据）。
+
+**`DryNode` 的两段收尾（2026-11-11 补强，极性开关同日加入）**：hw 段 `dev_traffic_light_dry_node_init`
+完成接管后，另有 `sw_post_initcall(_dry_node_default_state_assert)` 在 **sw 段最后一级**把默认态再落一次：
+先按目标电平写 ODR → 再把三路恢复成推挽输出 → 最后 `apply(RED)`。因此**无论中间有谁二次接管同一组脚**
+（缅甸 `mm_apply_init()` 在 `sw_app` 级，先于本级），`sw_board_init()` 结束时的稳态恒为
+**红灯点亮电平 + 两箭头熄灭电平**（当前 0（高有效）口径 = PE12 高 / PE11、PE10 低；1（低有效）则反之）；
+无人干涉时这次收尾是同值重写，三根脚电平零变化（幂等、无毛刺）。
+`DefaultTL`（PD14）无共享脚，不加该收尾、行为不变。
+**复位到 hw 段之间**三根脚仍是 `Core/Src/gpio.c` 的 `EXTI 输入 + 上拉`；该窗口的实际灯态取决于极性
+（低有效 = 高 = 灭 ⇒ 上电全灭；**当前 0（高有效）= 高 = 亮 ⇒ 上电三图形短暂全亮**），
+`MX_GPIO_Init` 在 `hw_pl_initcall` 才配置，设备层无法更早接管。
+
+**DryNode 接管顺序**（无毛刺，照抄缅甸协议 as-built）：逐脚 ① 写「灭」电平（由 `_DRY_NODE_ACTIVE_LOW`
+推导：低有效 = 高，高有效 = 低；引脚仍是输入 + 上拉，写 ODR 不驱动）→ ② `pl_gpio_release_exti()`
+按线摘 EXTI（**不动 NVIC**）→ ③ `pl_gpio_config_output()` 切推挽输出 → ④ 点亮红灯
+（引脚已是输出：「灭 → 亮」单调切换，无竞争窗口）。
+
+**构建纪律**：① 车道灯后端 ≤ 1（同编 = 双实例注册，活动后端由链接序决定）；② **编入 `DryNode.c`
+时必须排除 RLS**（`app_rls_cmd.c` 的干接点轮询会把本板驱动的 PE12/PE11/PE10 电平读回、判成
+「车道关闭」并抢屏）；③ 黄闪后端 ≤ 1；④ 同一组脚存在**双重驱动**：DryNode 与缅甸协议同编时
+`mm_apply_init()` 与本后端各接管一次 PE12/PE11/PE10。**两者极性必须一致**：缅甸协议
+`s_mm_lamp_map` 为高有效（2026-09-28 定标），DryNode **当前文件值 0 也是高有效 ⇒ 一致**；
+若把 `_DRY_NODE_ACTIVE_LOW` 改成 1，两者极性相反、会互相覆盖，此时必须二选一（推荐排除缅甸）
+或把宏改回 0。后续可把缅甸改为设备层消费者（本轮不动缅甸；**互锁不覆盖缅甸的直驱路径**，
+缅甸的「多灯同亮」仍取决于上位机帧序列）。⑤ **target 现状（2026-11-11 核对，以 `.eide/eide.yml` 为准）**：
+`Base` 排除 `DryNode.c`（编 `DefaultTL.c`）、`Debug` 排除 `DefaultTL.c`（编 `DryNode.c`）。
+**若编入的仍是 `DefaultTL` 而现场接的是干节点灯板**，PE12/PE11/PE10 保持 CubeMX 的
+`GPIO_MODE_IT_FALLING + GPIO_PULLUP`（上拉 = 高；低有效口径下 = 全灭、当前 0 高有效口径下 = 全亮）——
+「上电三图形全亮」只在**高有效灯板 + 未编后端子**成立，不是软件三路同驱。
+切到 `DryNode`（排 DefaultTL + 排 RLS + `EIDE: Reload Project` 后 Rebuild/Flash）后按当前 0 口径
+预期 = **只有红灯亮**。判据：`arm-none-eabi-nm build/Debug/Project_STD.elf | grep -i dry_node` 必须出现
+`dev_traffic_light_dry_node_init`，且 `Project_STD.objlist` 含 `DryNode.o`、无 `DefaultTL.o`；
+**量测判据（当前 0 口径）= MCU 引脚 PE12 3.3V、PE11/PE10 0V**（`pl_gpio_read` 读回 1/0/0；
+J-Link 读 `0x40021014` 应为 `0x…1006`），干节点**输出端**按模块类型测（干接点是隔离触点，
+不能只用「对地电压」判断，见 doc/16 §4.1）；若 MCU 引脚不是 1/0/0 而是三脚全高，先查是否烧的
+`DefaultTL` 镜像 / 是否落在 Recovery；若改成 1，电平翻成 0/1/1。
 
 ## Storage 子系统 (`Device/Storage/`)
 
@@ -1049,9 +1140,9 @@ app_render(&(render_cfg_t){
 | `app_anhui_proto` | 协议 | RS485 + RS232 | `sw_app_initcall` | 安徽费显协议（5A/A5 帧族 12 命令；动态显示 0x86~0x89 已接入 app_scroll 循环滚动（**FONT_24，2026-09-09**）、0x85 静态 FONT_24（**坐标直用像素：x=data[0]、y=data[1]，固件不做行号换算，2026-09-15 终裁**）、停止帧=冻结；0x96/0x97 录制语音占位；坐标以模组驱动实际屏幕尺寸为准；0x92 8 档映射、0x95 音量字节执行层忽略；队列体静态 SRAM 与青海/贵州/云南同） |
 | `app_mm_proto` | 协议 | **RS232（仅此一条）** | `sw_app_initcall` | **缅甸 2D 费显协议**（车道灯开关量控制；定长 20 字节帧 `FF E0 + 命令 + 12B 内容 + 5B 结束码`，无校验/无应答；**只解析 `0x90` 红灯 / `0x0A` 左下箭头 / `0x0B` 右下箭头**（DATA0：1 开 / 0 关），文档的 `0x10`/`0x40`/`0x80` 由 probe 整帧 SKIP 消费；**干接点真实驱动 = S1/S2/S3 → PE12/PE11/PE10（高电平有效推挽输出（2026-09-28 现场实测翻转：复位后灯亮 + 65 脚 3.3V ⇒ 3.3V = 点亮）、上电默认显示红叉 = 红灯 S1/PE12 点亮（2026-09-29 用户需求，取代「三路全灭」）、接管时按线摘 EXTI 不碰其它线/NVIC）**，映射单一改动点 = `app_mm_proto_cmd.c` 的 `s_mm_lamp_map` + `_mm_drive()`；**开机默认画面 = 红色叉（×）**（2026-09-29：`app_mm_proto.c` 注册 `_mm_default_red_cross()`，**仅当构建带显示驱动**；无显示构建不注册、零告警；doc/16 §14）；**副作用：SW1/SW2/SW3 输入语义失效 → 上电默认态 SW1 读「未闭合」、SW2/SW3 读「闭合」⇒ RLS 干接点轮询在共存构建下会持续显示「车道关闭」，量产排除 RLS 即无影响**；队列体/cb/任务帧缓冲与任务栈落 CCMRAM；与四川治超 RS232 首字节 `0xFF` 重叠 → 「严格判据 + 非本模块命令需正签名」双向不误吞；**无需协议层 EIDE 互斥、不定义 `g_brace_proto_guard`**；**`Myanmar` target 已于 2026-10-13 删除**——需要缅甸固件时按 `doc/构建开关总表.md` §7.2 第 5 条点选组出（内核不变：无显示驱动 + 不定义 `PROTO_CHONGQING`，配套无显示构建的运行时守卫 `dev_display_guard()`）；待确认见 doc/16 §8） |
 | `app_gz_ol_proto` | 协议 | RS485 + RS232 | `sw_app_initcall` | **贵州治超屏协议**（"TCLY" 帧族 `54 43 4C 59` + 长度 2B 小端 = 整帧长 + 命令 4B + 载荷 + `0x00`，无校验；8 命令 0x10/0x20/0x30/0x40/0x50/0x60/0x70 出站/0x80；**`0x40`/`0x50`/`0x70` 端口字段＝高字节在前 BE16（2026-09-15 用户裁决，`27 2C`=10028，仅此字段）**；队列 1136B **置 CCMRAM**；上电三行绿字由 `app_gz_ol_proto_default.c` 注册；渲染持 `app_scroll_render_lock`；帧头 0x54 全槽唯一→无需 EIDE 互斥；详见 doc/14 §13.5.1） |
-| `app_xj_proto` | 协议 | **RS485 + RS232（双槽）** | `sw_app_initcall` | **新疆费额显示器协议**（**协议文档 = PDF 全文「费额显示器通讯协议 2020 年」**；帧 `FF DC` + 长度(1B = **整帧总长**) + 命令字 + 载荷 + BCC(1B)，帧长 **5~106**、无转义、入向无应答但 `'D'/'C'/'Z'/'P'` 回 5B 应答；**14 命令** `'T'` 彩色文本 / `'O'` 心跳 / `'D'` 行显示(23)与全屏(7+16N, N=2~6) / `'E'`绿 / `'F'`红 / `'G'`双灯亮 / `'H'`双灯灭 / `'J'`报警开 / `'K'`报警关 / `'Z'`查询 / `'P'`位图显示 / `'V'` TTS / `'S'` 语音(四帧长) / `'C'` 清屏（`'B'` 不实现）；`'T'`/`'D'` **严格 16 字节/行**（GBK 跨边界整字让位；屏外行由显示层裁剪）、**颜色 = R/G/B 各 ≥128 位掩码**、**亮度 0 = 恢复光敏自动 / 1~255 → 8 档**、**心跳 15s 超时 → 红字「系统维护中」居中**（`XJ_FAULT_SCREEN` 默认 1；500ms 节拍不新建任务；收到任意有效帧即解除并清屏一次）、`'V'` 文本直送 `dev_rs232_voice`（忽略音色）、`'S'` 编号 0xA0/0xB0~0xB6 → 8 条中文文案表；**队列体/cb/任务帧缓冲 + 任务栈/TCB 落 CCMRAM**（1668B）；**自备 RS485/RS232 两槽 `RB_PROVIDE_WEAK` 槽体 + acquire**（单协议目标必需：原 acquire-only 在「IAP+LDI+新疆」下静默不注册、串口通道也不启动 → 现场「发帧零反应」根因）；与四川治超 RS232/RS485 首字节 `0xFF` 重叠 → 「第二字节 `0xDC` + 长度 ≤106 + 命令字白名单 + BCC」四重隔离，**无需 EIDE 互斥、不定义 `g_brace_proto_guard`**；详见 doc/19） |
+| `app_xj_proto` | 协议 | **RS485 + RS232（双槽）** | `sw_app_initcall` | **新疆费额显示器协议**（**协议文档 = PDF 全文「费额显示器通讯协议 2020 年」**；帧 `FF DC` + 长度(1B = **整帧总长**) + 命令字 + 载荷 + BCC(1B)，帧长 **5~106**、无转义、入向无应答但 `'D'/'C'/'Z'/'P'` 回 5B 应答；**15 命令** `'T'` 彩色文本 / `'O'` 心跳 / `'D'` 行显示(23)与全屏(7+16N, N=2~6) / `'E'`绿 / `'F'`红 / `'G'`双灯亮 / `'H'`双灯灭 / `'J'`报警开 / `'K'`报警关 / `'Z'`查询 / `'P'`位图显示 / `'V'` TTS / `'S'` 语音(四帧长) / `'C'` 清屏 / **`0xCD` 字体大小（用户新增 2026-11-06：Len=6、`[4]` 00 自适应/01 16/02 24/03 32）**（`'B'` 不实现）；`'T'`/`'D'` **严格 16 字节/行**（GBK 跨边界整字让位；屏外行由显示层裁剪）、**字号随 0xCD 运行态**（SRAM `.data` 1B、默认 FONT_16 单一初始化点；固定档 `y=行号×字号`；00 走 FONT_SELF_ADAPT 一次整帧渲染、同 LDI E6；维护屏跟随 0xCD 字体状态（固定档对应字号、00 走 FONT_SELF_ADAPT）；不回应答、不持久化）、**颜色 = R/G/B 各 ≥128 位掩码**、**亮度 0 = 恢复光敏自动 / 1~255 → 8 档**、**心跳 15s 超时 → 红字「系统维护中」居中**（`XJ_FAULT_SCREEN` 默认 1；500ms 节拍不新建任务；收到任意有效帧即解除并清屏一次）、`'V'` 文本直送 `dev_rs232_voice`（忽略音色）、`'S'` 编号 0xA0/0xB0~0xB6 → 8 条中文文案表；**队列体/cb/任务帧缓冲 + 任务栈/TCB 落 CCMRAM**（1668B）；**自备 RS485/RS232 两槽 `RB_PROVIDE_WEAK` 槽体 + acquire**（单协议目标必需：原 acquire-only 在「IAP+LDI+新疆」下静默不注册、串口通道也不启动 → 现场「发帧零反应」根因）；与四川治超 RS232/RS485 首字节 `0xFF` 重叠 → 「第二字节 `0xDC` + 长度 ≤106 + 命令字白名单 + BCC」四重隔离，**无需 EIDE 互斥、不定义 `g_brace_proto_guard`**；详见 doc/19） |
 | `app_gx_proto` | 协议 | **RS485 + RS232（双槽）** | `sw_app_initcall` | **广西费显协议**（`AA + addr + BB + 双字节命令 + data + FF`；**8 组命令码 / 10 条逻辑命令**：`51 54` 显示（`0xFF` 定界、文本 ≤192B、`[5]` 累加和 v1 不校验、播放方式/速度/停留忽略）、`4B 4C` 亮度 0/1/2/3→8/6/4/2 并挂起光敏、`4B 5A` 车道灯/报警六三元组、`56 4F` 礼貌语/收费语音（`您好,请交费` + 按分格式化）、`01 01` 全屏（03 丢弃）、`02 02` 版本（`版本:`+`PROGRAM_CODE`）、`03 03` 开机界面（103B 6×16B、仅运行态、到期恢复；**模块不注册默认画面**，未收到 `03 03` 时显示项目通用默认画面「欢迎行驶 / 高速公路」）、`04 04` 字体字号（模块内状态）；**回 `0x1B` 的命令 = 51 54 / 4B 4C / 4B 5A / 56 4F / 03 03，从收帧通道原路回**；总显示时间用处理任务 500ms 队列节拍判定（不新建任务）；屏体 192×96 + `dev_display_1_969.c`；**自备 RS485/RS232 两槽 `RB_PROVIDE_WEAK` 槽体 + acquire**；队列体/cb/帧缓冲 + 任务栈/TCB 置 CCMRAM（实测 2056B）；`0xAA` 三槽唯一 → 免 EIDE 互斥；**EIDE `Base` 基线排除、`Debug` 已编入**（2026-10-20 落盘；`Base` 仍排除本目录，点选配方见 `doc/构建开关总表.md` §7.2 第 11 条 / doc/21 §5）；详见 doc/21） |
-| `app_cq_proto` | 协议 | UDP_CQ（业务 20103）+ UDP（搜索 10011，RJ45 共享 RB） | `sw_app_initcall` | 重庆高速二代费显协议（JSON `{` + 12B 二进制；队列/缓冲置 CCMRAM；**心跳故障屏开关 `CQ_FAULT_SCREEN`（1 开 / 0 关）：PROTO_CHONGQING 默认开、共存构建默认关（他省上位机不发 syn1），可 `-DCQ_FAULT_SCREEN=1/0` 覆盖，见 doc/03 PartB B.7.2；旧名 CQ_FAULT_SCREEN_ENABLED / CQ_FAULT_SCREEN_FORCE_ON 已废弃**） |
+| `app_cq_proto` | 协议 | UDP_CQ（业务 20103）+ UDP（搜索 10011，RJ45 共享 RB） | `sw_app_initcall` | 重庆高速二代费显协议（JSON `{` + 12B 二进制；**数据缓冲在 SRAM、任务栈/TCB 在 CCMRAM**（2026-10-21 起，此前数据缓冲亦在 CCM）；**心跳故障屏开关 `CQ_FAULT_SCREEN`（1 开 / 0 关）：PROTO_CHONGQING 默认开、共存构建默认关（他省上位机不发 syn1），可 `-DCQ_FAULT_SCREEN=1/0` 覆盖，见 doc/03 PartB B.7.2；旧名 CQ_FAULT_SCREEN_ENABLED / CQ_FAULT_SCREEN_FORCE_ON 已废弃**） |
 | `app_uart_baud` | 应用 | — | `sw_app_initcall` | DIP1 波特率选择与运行态切换（RS232+RS485） |
 | `app_rls` | 协议 | RS485 | `sw_app_initcall` | RLS 重庆高速二代费显协议 |
 | `app_vms_ctrl` | 协议 | (LDI 子模块) | — | VMS 情报板控制（LDI→Render 桥接） |
@@ -1069,7 +1160,7 @@ app_render(&(render_cfg_t){
 | `app_boot` | 编排 | — | — | RTOS 启动编排 |
 | `app_net_boot` | 应用 | — | — | 网络配置横切应用（Sector1 net_cfg → netif + TCP Server 口；空/损坏/非法写本构建默认落盘并应用，两口径共用） |
 | `app_default_display` | 应用 | — | — | 注册制默认显示界面（协议 sw_initcall 注册回调则用之，否则默认欢迎画面） |
-| `app_ldi_etc_bridge` | 应用（镜像/转义） | — (发) | — (无 initcall) | **LDI → 四川 ETC 协议转义**（2026-10-15）：LDI 执行层（`Application/Src/LDI/app_ldi_device.c`）以 5 个 **weak 空实现钩子**（`app_ldi_etc_display/clear/lamp/alarm/heartbeat`，声明在 `Application/Inc/app_ldi_etc_bridge.h`）触发；本文件提供强实现，把 E6 显示/清屏/KeepTime 到期清屏、E7 通行信号灯、E8 报警器开关翻译为四川 ETC 帧（`0A 00 <行号> <GBK文本> 0D` / `0A 00 00 20 0D` / `0A 37 0D` 绿 / `0A 36 0D` 红 / `0A 38 0D` 报警开 / `0A 39 0D` 报警关），经 `app_channel_get` + `channel_send` **从 RS485 + RS232 双口发出同一份帧**（纯监听设备解析用）；**+ 3 秒周期心跳 `0A 08 0D`（LDI 定时任务 `ldi_timer_task()` 每秒节拍差值 ≥3000ms 驱动、无条件、不依赖 LDI 命令与 TCP 通道状态；现场口径 `0x08`，非协议文档心跳 `0x50`）**；**E9 VMS 不镜像、黄灯 03H 不发、报警 KeepTime 到期不补关帧**；帧缓冲仅在栈上（≤149B）、本模块无全局可变状态、无任务、无锁（心跳节拍静态量 4B 在 LDI 定时任务内）；**开关 = EIDE 源文件排除/包含（默认编入，不在任何 excludeList 内）**；**现场生效前提 = 同时编入 LDI 与四川 ETC 协议模块**（后者绑定串口保证通道启动）；详见 `doc/20_LDI到四川ETC协议转义/README.md`、`doc/构建开关总表.md` §7.2 第 10 条；**现场「心跳发送时屏幕闪烁」已结案（2026-10-15）**：根因 = `pl_uart_send` 原 `HAL_UART_Transmit` 轮询忙等（3B@9600≈3.1ms/口、双口≈6.25ms 不让出 CPU）饿死 FreeRTOS Timer 守护任务（优先级 2），TIM3 行同步 `osEventFlagsSet`（FromISR）经 `xTimerPendFunctionCallFromISR` 投递到该任务中转 ⇒ 发送窗口内 `scan_task` 停摆 ≈6ms（≈12 个扫描周期）、末行被 OE 多点亮 ⇒ 闪；修复 = `pl_uart_send` 改中断驱动（等待期间让出 CPU）；现场 36 秒纯心跳窗口复测闪烁消失、用户确认通过；排查期经批准的临时 RTT 探针已回收（业务代码零 `SEGGER_RTT_*` 调用）。详见 doc/20 §11（第六次观测）** |
+| `app_ldi_etc_bridge` | 应用（镜像/转义） | — (发) | — (无 initcall) | **LDI → 四川 ETC 协议转义**（2026-10-15）：LDI 执行层（`Application/Src/LDI/app_ldi_device.c`）以 5 个 **weak 空实现钩子**（`app_ldi_etc_display/clear/lamp/alarm/heartbeat`，声明在 `Application/Inc/app_ldi_etc_bridge.h`）触发；本文件提供强实现，把 E6 显示/清屏/KeepTime 到期清屏、E7 通行信号灯、E8 报警器开关翻译为四川 ETC 帧（**显示帧数据区为 1D 文档定长字段：全屏 `0A 00 00 <56B> 0D`、单行 `0A 00 <1..4> <14B> 0D`，不足 `0x20` 补齐、文本 `0x0A` 还原为 `_`（2026-10-26 修复，见 doc/20 §12）** / `0A 00 00 20 0D` 清屏 / `0A 37 0D` 绿 / `0A 36 0D` 红 / `0A 38 0D` 报警开 / `0A 39 0D` 报警关），经 `app_channel_get` + `channel_send` **从 RS485 + RS232 双口发出同一份帧**（纯监听设备解析用）；**+ 3 秒周期心跳 `0A 08 0D`（LDI 定时任务 `ldi_timer_task()` 每秒节拍差值 ≥3000ms 驱动、无条件、不依赖 LDI 命令与 TCP 通道状态；现场口径 `0x08`，非协议文档心跳 `0x50`）**；**E9 VMS 不镜像、黄灯 03H 不发、报警 KeepTime 到期不补关帧**；帧缓冲仅在栈上（≤60B，2026-10-26 由 149B 收敛）、本模块无全局可变状态、无任务、无锁（心跳节拍静态量 4B 在 LDI 定时任务内）；**开关 = EIDE 源文件排除/包含（`Base` 编入、当前 `Debug` 将其列入排除表；以 `.eide/eide.yml` 现状为准）**；**现场生效前提 = 同时编入 LDI 与四川 ETC 协议模块**（后者绑定串口保证通道启动）；详见 `doc/20_LDI到四川ETC协议转义/README.md`、`doc/构建开关总表.md` §7.2 第 10 条；**现场「心跳发送时屏幕闪烁」已结案（2026-10-15）**：根因 = `pl_uart_send` 原 `HAL_UART_Transmit` 轮询忙等（3B@9600≈3.1ms/口、双口≈6.25ms 不让出 CPU）饿死 FreeRTOS Timer 守护任务（优先级 2），TIM3 行同步 `osEventFlagsSet`（FromISR）经 `xTimerPendFunctionCallFromISR` 投递到该任务中转 ⇒ 发送窗口内 `scan_task` 停摆 ≈6ms（≈12 个扫描周期）、末行被 OE 多点亮 ⇒ 闪；修复 = `pl_uart_send` 改中断驱动（等待期间让出 CPU）；现场 36 秒纯心跳窗口复测闪烁消失、用户确认通过；排查期经批准的临时 RTT 探针已回收（业务代码零 `SEGGER_RTT_*` 调用）。详见 doc/20 §11（第六次观测）** |
 | `app_test` | 测试 | — | — | 硬件测试用例 |
 | `app_factory_test`（标准版）/ **`app_factory_test_mm`（缅甸版，历史 `FACTORY=MM`）** | 测试/出厂 | — | `sw_app_initcall` | 出厂检测（**两文件二选一编译**，同名对外符号 ⇒ 同编即链接报 `multiple definition`；EIDE 由 `excludeList` 点选：Base/Debug 基线编标准版、排缅甸版，互换算见 `doc/构建开关总表.md` §7.2 第 5 条）。标准版 = TEST 键 11 步序列（固件信息 / 七色满屏 / 通信灯 / 老化循环 / 斜扫 / 重启）；**缅甸版 = TEST 键每按一次 `mm_arrow_map_toggle()` 切换 0x0A ⇄ 0x0B 箭头落点**（不进入序列、不引用显示 API、任务栈 256 words 静态落 CCMRAM；doc/16 §13） |
 
@@ -1149,7 +1240,7 @@ app_render(&(render_cfg_t){
 **选编口径（2026-09-16 复核；2026-10-13 target 重组后同步）**：
 
 - **Makefile**：`DISP ?= 1_263`（默认，保持改动前行为）/ `DISP=22_1703`（P10 订单）/ **`DISP=22_1665`（16×16 红绿双色多链，2026-09-17 现场调通）**——三模组 CCM 硬约束不可同编、非法值 `$(error)`；`DISP` 值进口径指纹 `.build_stamp`，切口径必然全量重编 + 重链接。**22_1665 基线**（`PROTO=ALL` `DISP=22_1665`；**第二十七轮现场口径 = 1×2（16×32）、接线模型 B**：text **172164** / rodata **202952** / data 1672 / ccmram **39164**（本模组 **3328B** = `1408×2 + 256×2`）/ bss 124712 / `_user_heap_stack` 2560 / SRAM 合计 **128944**（余 **2128B**）/ elf md5 `见构建日志/横幅（本轮最终构建 elf md5 见 .analysis/22_1665/round27_wiring_b_and_etc.md §3）`；**1×1 口径**：驱动对象 **1664B**；**（历史模型 A 口径 1×2 = 3200B / 1×1 = 1792B 已随第二十九轮删除）**）；**驱动开关 1 个**（`_22_1665_CHAIN_HEAD_IS_MODULE0`，默认 0；= 组内横向链首，`MODULE_ROWS=1` 时无影响）+ 4 个几何宏（`MODULE_ROWS/COLS/PIXEL_ROW/COL`；**改分辨率只改前两个**，链段/落点/帧长全派生、**不补表**）；**第二十九轮已删除三化石开关**（`_22_1665_HUB_WIRING` / `_22_1665_BLUE_AS_LIT` / `_22_1665_DATA_ACTIVE_HIGH`，取值分别固化 2 / 1 / 1；恢复路径见 `.analysis/22_1665/archive/finalize/driver_pre_finalize_20260917.c`）；兼容口径 / 探针口径已删除；本文件零告警（全项目仅 HAL 3 条预存）；scan 热路径 **≈55 指令/时钟位（1×2 两组）**，**每帧时钟数 = 128 × MODULE_ROWS**（1×1 ≈ 25~35µs，1×2 ≈ 45~60µs）。**本模组 CCM 通式（模型 B = 唯一形态）`1408M + 256·COLS`；上限口径（2026-10-08 起）= 无自设预算 + 2 条编译期守卫**（① 通道表 `2·COLS ≤ HUB75_CHANNEL_MAX = 10` ⇒ COLS ≤ 5、② 本模组数组 ≤ 64KB；第三十四轮删除的其余 15 条仍删）—— 其余约束 = **注释契约 + doc/01 §0.3**：错误几何的后果 = 静默错口径（0 / 24×16 / 16×32 / 30 等仍编过）/ 越界读 `_22_1665_lines`（COLS ≥ 6，现由守卫 ① 拦下），或**链接期** `region CCMRAM overflowed`（其他消费者实测 **37156B** ⇒ 实用上限 ≈28400B、COLS=2 时 M≈20 为上限量级〔估算〕，整片以链接期为准）。**工作区当前宏值 = 8×4（128×64；2026-10-08 用户确认屏体即此几何）：本模组 46080B ⇒ `PROTO=ALL` 链接期溢出 17700B / `PROTO=CQ` 溢出 15444B（2026-10-08 实测，预存状态），任何 make 口径都装不下 —— 日常构建以 EIDE 为主：现行 Debug 选择 + 8×4 实测 `.ccmram 60844B`（余 4692B，链接通过）**；8×2 口径（第三十二轮）整项目 `.text 175248 / .rodata 203296 / .data 1656 / .ccmram 58876`（本模组 **23040** = `1408×16 + 256×2`，余 6660B）/ `.bss 124836` / `._user_heap_stack 2564` / SRAM 合计 129056B（余 **2016B**）；⚠ 8×2 / 8×4 的 scan ≈0.36~0.48ms 占 TIM3 500µs 周期 72%~96%、prepare 整帧提交 ≈1.0~1.2ms 跨帧 —— 须上机 DWT 复核（本轮未改定时参数）**；复现 1×2 口径 = 把 `_22_1665_MODULE_COLS` 改为 2、复现 8×2 = 把 `_22_1665_MODULE_ROWS`/`_COLS` 改为 8/2 后重编（宿主脚本 `link_variant.sh` 已随 `.analysis` 移除；**几何宏 = 普通 `#define`，`-D_22_1665_MODULE_COLS=2` 写法不生效**）。**as-built 见 `doc/01` §0（§0.3 模型 / §0.7 CCM 与上限口径 / §0.9 操作 / §0.10 现场矩阵 / §0.11 双 HUB 判定），历史轮次见同文档附录 A（A.17 = 第二十九轮、A.18 = 第三十轮、A.19 = 第三十二轮、**A.20 = 第三十四轮**）**。
-- **EIDE 目标口径总则（2026-10-08 用户裁决，取代一切「Debug 必须 = 某集合」的旧断言；2026-10-13 target 重组后继续适用）**：**协议解析器（`ProtocolParser_xx`）与显示模组驱动（`dev_display_xx.c`）编不编、编哪个，是项目可按需随时调整的选择**——`.eide/eide.yml` 是 EIDE GUI 的地盘，**外部不改**（GUI 改后必须 `EIDE: Reload Project`）。因此纪律只剩**结构不变量**（原由 `.analysis/myanmar/check_eide_targets.py` 落地，**该脚本已随 `.analysis/` 移除**，需自行按清单核对）：I1 显示驱动 ≤ 1（>1 = 双实例注册 + CCM 超）；I2 编入 0 个 = 无显示口径（合法，靠 `dev_display_guard()` 兜底）；I3 基类 `dev_display.c` 必编；I4 出厂测试恰好 1 个（标准版/缅甸版同名符号 ⇒ 同编即 `multiple definition`）；I5 `{` 帧族 ≤ 1（无 `STD_ALL_PROTO` 时；源码事实 = 定义 `g_brace_proto_guard` 的模块）；I6 定义 `PROTO_CHONGQING` ⇒ CQ 模块必编（否则 = C3 混编：CQ 语义生效但无消费者）；I7 编入模块的私有 `-I` 必在 incList（防 2026-09-24 的 `xxx.h: No such file or directory`）；I8 必含 `USE_HAL_DRIVER` / `STM32F407xx`。**当前状态记录（以文件现状为准，2026-10-13 target 重组后）**：target 共 2 个 —— `Base`（**基线 / 重置模板**，2026-10-13 新增）、`Debug`（**与 `Base` 完全相同、日常主用**；2026-10-13 全量 Rebuild 构建成功、**190 个 .c**）；**`Release` target 已于 2026-10-13 按用户裁决整块删除**（原「已损坏、勿用」态：incList 30 条中 17 条目录不存在、排除表仅 4 条）。基线口径 = 核心代码 + IAP(2) + 标准厂测 `app_factory_test.c` + RTT 底层 4 源 + 显示基类 `dev_display.c`；排除表 = 7 个显示驱动 + 13 个协议目录 + `ah`/`rls`/`ldi` + `app_factory_test_mm.c`；`defineList` 仅 `USE_HAL_DRIVER` / `STM32F407xx`（**已不含 `PROTO_CHONGQING` / `XJ_FAULT_SCREEN`**；**带 CQ 宏的 I6 遗留随之清零**）。**`Myanmar` target 已于 2026-10-13 整块删除**——缅甸固件改按 `doc/构建开关总表.md` §7.2 第 5 条在 GUI 点选组出。
+- **EIDE 目标口径总则（2026-10-08 用户裁决，取代一切「Debug 必须 = 某集合」的旧断言；2026-10-13 target 重组后继续适用）**：**协议解析器（`ProtocolParser_xx`）与显示模组驱动（`dev_display_xx.c`）编不编、编哪个，是项目可按需随时调整的选择**——`.eide/eide.yml` 是 EIDE GUI 的地盘，**外部不改**（GUI 改后必须 `EIDE: Reload Project`）。因此纪律只剩**结构不变量**（原由 `.analysis/myanmar/check_eide_targets.py` 落地，**该脚本已随 `.analysis/` 移除**，需自行按清单核对）：I1 显示驱动 ≤ 1（>1 = 双实例注册 + CCM 超）；I2 编入 0 个 = 无显示口径（合法，靠 `dev_display_guard()` 兜底）；I3 基类 `dev_display.c` 必编；I4 出厂测试恰好 1 个（标准版/缅甸版同名符号 ⇒ 同编即 `multiple definition`）；I5 `{` 帧族 ≤ 1（无 `STD_ALL_PROTO` 时；源码事实 = 定义 `g_brace_proto_guard` 的模块）；I6 定义 `PROTO_CHONGQING` ⇒ CQ 模块必编（否则 = C3 混编：CQ 语义生效但无消费者）；I7 编入模块的私有 `-I` 必在 incList（防 2026-09-24 的 `xxx.h: No such file or directory`）；I8 必含 `USE_HAL_DRIVER` / `STM32F407xx`；**I9 车道灯后端 ≤ 1**（`Device/TrafficLight/` 的 `DefaultTL.c` 与 `DryNode.c` 二选一，基类 `TrafficLight.c` 恒编；**编 `DryNode.c` ⇒ 必须排除 `rls`**；黄闪 `FlashLight.c` + `DefaultFL.c` 恒编）。**当前状态记录（以文件现状为准，2026-10-13 target 重组后）**：target 共 2 个 —— `Base`（**基线 / 重置模板**，2026-10-13 新增）、`Debug`（**与 `Base` 完全相同、日常主用**；2026-10-13 全量 Rebuild 构建成功、**190 个 .c**）；**`Release` target 已于 2026-10-13 按用户裁决整块删除**（原「已损坏、勿用」态：incList 30 条中 17 条目录不存在、排除表仅 4 条）。基线口径 = 核心代码 + IAP(2) + 标准厂测 `app_factory_test.c` + RTT 底层 4 源 + 显示基类 `dev_display.c`；排除表 = 7 个显示驱动 + 13 个协议目录 + `ah`/`rls`/`ldi` + `app_factory_test_mm.c` + 车道灯干节点后端 `Device/TrafficLight/DryNode.c`（默认走 `DefaultTL.c`）；`defineList` 仅 `USE_HAL_DRIVER` / `STM32F407xx`（**已不含 `PROTO_CHONGQING` / `XJ_FAULT_SCREEN`**；**带 CQ 宏的 I6 遗留随之清零**）。**`Myanmar` target 已于 2026-10-13 整块删除**——缅甸固件改按 `doc/构建开关总表.md` §7.2 第 5 条在 GUI 点选组出。
 - **〔历史沿革，仅追溯 —— 下列 2026-09-24 ~ 09-28 的「现行口径」表述与今日文件现状可能不符（且所述 `Myanmar` target 已于 2026-10-13 删除），一律以总则条 + 文件为准〕**：**EIDE Debug / Myanmar 沿革（2026-09-24 第三阶段复核 + 同日修复轮 + **2026-09-28 用户裁决：暂保持现行 Debug 口径**；**取代旧文「Debug 编 22_1665」与「Myanmar 继承 Debug 显示口径」**）**：`.eide/eide.yml` 的 `files` 已收录缅甸两文件；**`targets.Debug` 现行口径（2026-09-28 用户裁决）= 编入缅甸模块（不在 `excludeList` 内）、排除 `ldi` + 四川 ETC/MTC/治超（193 源文件，实测 = EIDE 自己写的 `build/Debug/builder.params` `sourceList`）**——显示模组仍为 `dev_display_1_969.c`，且 **`targets.Debug` 与 `targets.Release` 的 `incList` 均兜底含 `Application/Inc/ProtocolParser_Myanmar`**（将来误编入也不缺 `-I`）；**阶段三基线（历史口径，2026-09-24 修复轮一度恢复）= 排缅甸、编 IAP + LDI + 四川三（206 源文件）**；**`targets.Myanmar`（阶段二新建、阶段三改口径）**：差异 = 「不排除缅甸」+「incList 增 `Application/Inc/ProtocolParser_Myanmar`」+ **「excludeList 排除 `Device/Display/` 下全部 `dev_display_*.c`（无显示驱动，基类 `dev_display.c` 保留）」** + **「defineList 去掉 `PROTO_CHONGQING`」**（现为 `USE_HAL_DRIVER`/`STM32F407xx`）；协议排除项**一条未加**（用户裁决：LDI / 四川 ETC·MTC·治超 全部保留）。
   **修复轮（2026-09-24，Debug 构建报错）**：EIDE 用内存模型回写 yml（同期其 `--only-dump-compilerdb` 调用多次 `code=134` SIGABRT，.NET 10 跑 .NET 6 工具）曾把 `targets.Debug.excludeList` 改坏 —— **丢失范围 = ①「缅甸」排除条目；② `ldi` + 四川 ETC/MTC/治超 的「不排除」状态**（二者均为阶段三既定设计）⇒ Debug 编缅甸但 incList 无其路径 ⇒ `fatal error: app_mm_proto.h: No such file or directory`。已恢复基线（硬证据：阶段三 `Project_STD.objlist` 206 条含 LDI+四川三、不含缅甸）+ 两 target 兜底 incList；`check_eide_targets.py` 由 5 条断言失败 → **35/35 全绿**、EIDE 实机构建 **206 文件通过**（终端 16：RAM 91.72% / CCM 80.83% / FLASH 33.66%，`build successfully`）。证据/备份见 `.analysis/myanmar/eide_writeback_20260924/`，详录见 doc/16 §9.1.1。（注：该次「恢复基线」属**历史口径**——2026-09-28 用户裁决改为暂保持 EIDE 回写后的现行口径，见下两条。）
   **2026-09-28 复现观测（缅甸极性轮，未改 yml）**：收尾复跑 `check_eide_targets.py` 报 **30/35**（当时脚本 35 条断言；**2026-09-28 厂测轮扩至 45 条后，同口径为 40/45**）—— `targets.Debug.excludeList` 为 **EIDE 回写后的口径**（**缺缅甸排除**、**含 `ldi` + 四川 ETC/MTC/治超排除**，与 2026-09-24 修复轮记录的改动前状态相同），EIDE 自己写的 `builder.params` 同步显示 `sourceList` 含缅甸、`/LDI/` 计数 0；且 EIDE 在本轮会话期间（10:02~10:03）仍在回写 `eide.yml` / `builder.params` / `objlist`（回写是**持续行为**）。**如需恢复阶段三基线**（可选，非现行口径）：须在 EIDE GUI 的目标设置里改（纯文件编辑会被再次冲掉）再 `Reload Project`，以脚本 35/35 复核；证据归档 `.analysis/myanmar/polarity_flip_20260928/eide_yml_state_20260928.txt`。**本条口径以次条用户裁决为准（暂保持现状）。**
@@ -1322,11 +1413,17 @@ RS485/RS232 按板级资源（Device 层）与通道生命周期（Application �
   帧长 **5 ~ 106**（'T' 文本 = 10+16N，N=1~6；'D' 全屏 = 7+16N，N=2~6；**PDF §5.2 采样的现场帧就是 103B 的 6 行 'D' 全屏**，
   BCC 逐字节自洽）；**无转义**；**入向无应答要求，但 `'D'/'C'/'Z'/'P'` 四类须回 5 字节应答**（PDF §3.2）。
   通信参数 RS232 9600~115200 / 8N1，波特率由 DIP1 全局选择（协议无改波特率命令）。
-- **命令集 14 条**：`'T'` 彩色文本 / `'O'` 心跳 / `'D'` 行显示（23）与全屏（7+16N）/ `'E'` 绿灯 / `'F'` 红灯 / `'G'` 双灯亮 /
+- **命令集 15 条**：`'T'` 彩色文本 / `'O'` 心跳 / `'D'` 行显示（23）与全屏（7+16N）/ `'E'` 绿灯 / `'F'` 红灯 / `'G'` 双灯亮 /
   `'H'` 双灯灭 / `'J'` 报警开 / `'K'` 报警关 / `'Z'` 查询（仅换回应答）/ `'P'` 位图显示（无位图存储 → 清屏 + 应答）/
   `'V'` TTS（摘录版扩展，PDF 无此命令）/ `'S'` 语音（按整帧长 12/17/18/8 四形态分派：报价 1/2/3 拼中文句、
-  §4.4 预制编号 0xA0~0xAF/0xB0~0xB6）/ `'C'` 重置屏幕。**`'B'` 下载位图不实现**（PDF §3.1.12，帧头 `FE DB` + 双字节长度 1093 +
+  §4.4 预制编号 0xA0~0xAF/0xB0~0xB6）/ `'C'` 重置屏幕 / **`0xCD` 字体大小（用户新增 2026-11-06，PDF 无；Len=6，
+  `[4]` 00 自适应/01 16/02 24/03 32，>3 或长度 ≠6 由 parse 整帧拒绝）**。**`'B'` 下载位图不实现**（PDF §3.1.12，帧头 `FE DB` + 双字节长度 1093 +
   BMP 存储 + §3.2.5 应答；待厂商确认上位机是否使用）。`'R'` 启动上报 / `'?'` Nack 亦不实现（无上报时机；静默丢帧语义下无法定位出错帧）。
+- **字体大小运行态（0xCD，2026-11-06）**：模块级静态 `s_xj_font_mode`（SRAM `.data` 1B；默认 `XJ_FONT_MODE_DEFAULT` = 16 点阵，
+  **单一初始化点**）；`'T'`/`'D'` 渲染一律读该状态：01/02/03 → FONT_16/24/32（行高 = 字号、`'D'` 行 `y=(行号-1)×字号`），
+  00 → **整帧 16B/行切分后以 `'\n'` 拼接、一次 FONT_SELF_ADAPT**（`w/h` = 屏宽/屏高，引擎按整块文本盒选最大字号、各行同号，
+  同 LDI E6 自适应路径；`'D'` 行显示 = 16 网格锚点 + 16px 槽恒 FONT_16，同 LDI 行模式口径）；**不回应答、不持久化（重启恢复默认）、
+  维护屏「系统维护中」跟随 0xCD 字体状态（固定档对应字号、00 走 FONT_SELF_ADAPT）**（四项默认假设已由用户逐条确认，见 doc/19 §8-Q17）。
 - **通道**：**RS485 + RS232 双槽两独立 mask**（同一 probe、同一静态队列），**自备两槽 `RB_PROVIDE_WEAK` 槽体 + acquire**
   （`RB_PROVIDE_WEAK(rb_provide_rs485/rs232, RB_SIZE_RS485/232)`；同槽多提供者 weak 合并、容量同 768B，多协议口径零额外 SRAM；
   **单协议目标必须靠它自给** —— 见下条教训），**禁绑 `CH_ID_RS232_1`**（USART6 语音 TX）。
@@ -1346,15 +1443,16 @@ RS485/RS232 按板级资源（Device 层）与通道生命周期（Application �
   （**新疆在 Makefile 收录序最末 = probe 最低优先级**）⇒ **无需 EIDE 目录互斥、不定义 `g_brace_proto_guard`**（非 `{` 帧族）。
   其余同槽协议（RLS/MM/ETC/安徽/`{` 族/GZ_OL）首字节或第二字节即快拒。
 - **`'T'`/`'D'` 显示语义**：严格 **16 字节/行**（内容 = `[9..len-2]`（'T'）/ `[6..len-2]`（'D'））；`'T'` 忽略 `[5]` 显示行字段，
-  `'D'` 23B 形态按 `[5]` 行号 1~4 只改该行（不清屏）、全屏形态先整屏清黑；`FONT_16` / `FONT_ST`、每行左对齐 `x=0`、`y=行号×16`；
-  行尾 0x00/0x20 去除后为空则该行不画（行号不压缩）；**GBK 双字节不被 16B 边界劈开**（窗口末字节为首字节且尾字节在窗口外时
-  本行退 1 字节、整字留给下一行）；屏外行由显示层裁剪（6 行帧在 64px 屏上只落 4 行）；三通道全 <128 = 黑（只清屏不画字）。
+  `'D'` 23B 形态按 `[5]` 行号 1~4 只改该行（不清屏）、全屏形态先整屏清黑；**字型 FONT_ST、字号随 0xCD 运行态**（默认 FONT_16；
+  固定档每行左对齐 `x=0`、`y=行号×字号`；自适应档见上方 0xCD 条）；行尾 0x00/0x20 去除后为空则该行不画（行号不压缩）；
+  **GBK 双字节不被 16B 边界劈开**（窗口末字节为首字节且尾字节在窗口外时本行退 1 字节、整字留给下一行）；
+  屏外行由显示层裁剪（6 行帧在 64px 屏上只落 4 行；24/32 点阵下屏外行同样裁剪）；三通道全 <128 = 黑（只清屏不画字）。
   清屏+渲染+提交整段持 `app_scroll_render_lock()`。
 - **颜色/亮度**：颜色 = `R≥128→bit0 / G≥128→bit1 / B≥128→bit2`，组合值 0~7 与 `display_color_t` 枚举恒等
   （1 红 / 2 绿 / 3 黄 / 4 蓝 / 5 紫 / 6 青 / 7 白）；**亮度 0 = 恢复光敏自动调光**、`1~255 → 8 档`（`1 + (v-1)×7/254`，
   255 → 8 最亮；非 0 时挂起光敏任务）。
 - **心跳与维护屏（`XJ_FAULT_SCREEN`，默认 1）**：**15s 超时**（自模块 init 起算；处理任务队列等待 **500ms** 做节拍、
-  **不新建任务**）→ 整屏清黑 + **红字居中「系统维护中」**（FONT_16/FONT_ST）；**收到任意有效帧即解除**（维护屏在显示则清屏一次
+  **不新建任务**）→ 整屏清黑 + **红字居中「系统维护中」**（**字号跟随 0xCD 状态**：01/02/03 → FONT_16/24/32、00 → FONT_SELF_ADAPT）；**收到任意有效帧即解除**（维护屏在显示则清屏一次
   避免残字；解除先于本帧执行）；`XJ_FAULT_SCREEN=0` 时**无计数、无渲染**（任务改 `osWaitForever`，维护屏函数随
   `--gc-sections` 丢弃，实测 text −288 / rodata −16 / bss −8）。**机制只存在于本模块**。
 - **语音**：`'V'` 文本（GBK，`[6..len-2]`，71/72 两种整帧长都收）直送 `dev_rs232_voice`（USART6 旁路），**忽略男/女声**；
@@ -1363,10 +1461,12 @@ RS485/RS232 按板级资源（Device 层）与通道生命周期（Application �
   （**现场校准**）。**维语/双语/音色为硬件级缺口**（本板语音板仅自由文本 TTS + 音量），doc/19 §8 待现场确认。
 - **栈纪律（易回归）**：任务栈 `PL_TASK_STATIC_STORAGE(xj_handle, 256)` = 1KB；`xj_parsed_cmd_t` 只允许存在于
   `xj_execute_cmd` 一帧内（调用方不得具名持有 —— 2026-10-12 曾因任务里的具名副本逼近上限致任务停摆）；
-  任务栈上的字节缓冲不得随手放大；实测最深调用链 **116B / 1024B（11%）**，`xj_frame_sim.py` 有负向断言盯着两点。
+  任务栈上的字节缓冲不得随手放大；实测最深调用链 **116B / 1024B（11%）**（语音链）；
+  **0xCD 自适应显示链 ≈300B / 1024B（29%）**（`_xj_render_text_adaptive` 102B 拼接缓冲 + app_render 内部帧，
+  缓冲上限由 `XJ_T_CONTENT_MAX`/`XJ_T_LINE_MAX` 派生），`xj_frame_sim.py` 有负向断言盯着两点。
 - **内存**：队列 `XJ_QUEUE_DEPTH 3` × `XJ_MSG_SIZE = sizeof(frame_msg_t) + 106 = 114`；**msg_buf 114 + 队列体 342 +
   cb 80 + 任务栈 1024 + TCB 100 = 1660（+对齐 8）= 1668B 置 CCMRAM**（`nm` 符号级实测）；SRAM 侧 = mask×2/句柄/状态
-  **32B** + **自备两槽体 1568B**（data 32 + bss 1536；多协议口径下被同槽 weak 合并、不占）。**实测
+  **32B** + **0xCD 字体运行态 `.data` 1B**（`s_xj_font_mode`）+ **自备两槽体 1568B**（data 32 + bss 1536；多协议口径下被同槽 weak 合并、不占）。**实测
   （`PROTO=ALL DISP=1_263 FACTORY=STD`，全量重编）** = `.text 172056 / .rodata 196264 / .data 1656 / .ccmram 41324 /
   .bss 125388 / heap 2564`（SRAM 余 **1464B**、CCM 余 **24212B**）；`PROTO=CQ` = `.text 158652 / .rodata 195592 /
   .ccmram 39068 / .bss 121900`（余 **5756B**）；两口径零新增告警（仍 3 条既有 HAL）。
@@ -1392,7 +1492,7 @@ RS485/RS232 按板级资源（Device 层）与通道生命周期（Application �
 
 三个四川地区协议模块均绑定 `CH_ID_RS485` + `CH_ID_RS232` 双通道、queue 深度 3（静态 SRAM），与青海同构（acquire → register → bind → set_frame_queue）。协议文档提取自 1D/1E/1F，要点：
 
-- **ETC（1D）**：帧 `0A + 显示方式(00/01) + 行号(00~06) + 数据 + 0D`（数据**变长 0x0D 定界**：单行 ≤24B、全屏 ≤145B，无固定 56B——上限对齐 9K1F212701 etc.c `cmd_etc_disPlay_ctrl` 0x0D 扫描索引 ≤148，GBK）；`0A 36/37/38/39 0D` 灯控 → `dev_io_lane_light`/`dev_io_flash_light` 且同步显示颜色（fontColor 语义）；`0A 40 XX YY 0D` 亮度（XX=00 自动调光）；`0A 50 0D` 心跳（解析保留，识别后丢弃）。应答 `0A 00/01/02 0D`（收到即回，心跳不回）。**0x20 清屏（行号 0 全屏）、0x30 初始化 → 软件复位**。全屏渲染按 9K1F212701 `MakeSixteenLattAll` 语义：清屏后自第 1 行第 1 列按屏宽自动换行。**全屏渲染合并为一次提交（2026-10-15）**：清屏只写显存（`dev_display_fill`，不单独 `commit_frame`），由 `app_render` 末尾统一提交一次——原「清屏提交 + 渲染提交」两次提交会让面板先黑一帧（字库读被 W25Qxx 写保存阻塞时黑屏被放大成肉眼可见闪烁）；单行分支与 0x20 清屏分支保持原语义（各自一次提交）。**心跳超时显示已停用（2026-08-17）**：原独立计时任务（栈 256×4，5 分钟无有效帧 → 「ETC车道关闭」）已 #if 0、任务不再创建；黄闪 0A 38 开启后的 10 秒自动关闭依赖同一任务 tick，一并失效——开启后须 0A 39 显式关闭。恢复方法见 `app_sc_etc_proto.c` 注释。
+- **ETC（1D）**：帧 `0A + 显示方式(00/01) + 行号(00~06) + 数据 + 0D`（本工程**接收侧**按 `0x0D` 定界、不校验定长：单行 ≤24B、全屏 ≤145B，上限对齐 9K1F212701 etc.c `cmd_etc_disPlay_ctrl` 0x0D 扫描索引 ≤148，GBK）；**1D 协议文档的显示数据区为定长字段（全屏 56B / 单行 14B，超过即整帧无效）——转义发送侧 2026-10-26 起按定长组帧，见 doc/20 §12**；`0A 36/37/38/39 0D` 灯控 → `dev_io_lane_light`/`dev_io_flash_light` 且同步显示颜色（fontColor 语义）；`0A 40 XX YY 0D` 亮度（XX=00 自动调光）；`0A 50 0D` 心跳（解析保留，识别后丢弃）。应答 `0A 00/01/02 0D`（收到即回，心跳不回）。**0x20 清屏（行号 0 全屏）、0x30 初始化 → 软件复位**。全屏渲染按 9K1F212701 `MakeSixteenLattAll` 语义：清屏后自第 1 行第 1 列按屏宽自动换行。**全屏渲染合并为一次提交（2026-10-15）**：清屏只写显存（`dev_display_fill`，不单独 `commit_frame`），由 `app_render` 末尾统一提交一次——原「清屏提交 + 渲染提交」两次提交会让面板先黑一帧（字库读被 W25Qxx 写保存阻塞时黑屏被放大成肉眼可见闪烁）；单行分支与 0x20 清屏分支保持原语义（各自一次提交）。**心跳超时显示已停用（2026-08-17）**：原独立计时任务（栈 256×4，5 分钟无有效帧 → 「ETC车道关闭」）已 #if 0、任务不再创建；黄闪 0A 38 开启后的 10 秒自动关闭依赖同一任务 tick，一并失效——开启后须 0A 39 显式关闭。恢复方法见 `app_sc_etc_proto.c` 注释。
 - **MTC（1E 方案二）**：帧 `'{' + 命令('1'~'9','A') + 参数 + '}'`——**'}' 定界变长，无长度字段、无 BCC**（对齐 9K1F212701 mtc.c：各命令 handler 逐字节扫 '}' 定帧，参考扫描上限 228；本设备 probe 上限 `SC_MTC_PAYLOAD_MAX=74B` 队列约束）。字段偏移按变长重算：'3' 单行 = 行号[2]+变长文本[3..]，'4' 全屏 = 变长文本[2..]（先清屏后整屏 word_wrap 渲染：w=screen_rows 屏宽、h=screen_cols 整屏高、word_wrap=true，渲染引擎按当前字号自动折行——2026-08-17 修复，原 16B/行切 ≤4 行且单行不换行，第一行超宽溢出被裁、超 64B 被丢弃；'3' 单行保持 word_wrap=false + h=当前字号截断语义），'6' 固定格式 = 类型[2]+数字串（客车 ≥11B / 货车 ≥20B），'1','2','5'→3B、'7'固定→4B（'78' 自定义文本变长）、'8','9'→4B。带 BCC 变体不加判别：BCC 字节视为内容尾部（与参考语义一致），BCC 不校验。主机查询 `0A 46 0A → 0A 64 0A`、清屏 `0A 46 0D`；附加 7B 40~45 原始帧族（同样 '}' 定界）：40 改波特率（`app_uart_baud_apply`）、41 点阵大小、42 字体、43 协议类型（仅记录）、44 全屏点亮、45 版本号 → `SC_FX_P7.62_1.0`。'6' 字段布局按 9K1F212701 mtc.c。'7' 语音经 `dev_rs232_voice`（固定用语 GBK 直送，动态变量不拼读）。7B 46（1280B 载荷）不实现（超 RB 768）。宿主推演 `~/EnvTools/CD-DebugTool-cpp/scripts/probe_sim/sc_mtc_frame_sim.py`（`--old` 可复现旧定长乱码链）。
 - **治超（1F 3.5.1）**：帧 `FF + 长度(07~FF，1 字节；0xFE 显式排除给 RLS) + 命令 + 亮度 + 数据(可变长) + BCC(五字段异或) + FF`；**80 全屏显示、81~88 八行显示（9K1F212701 语义：行数据变长 = 总长-6，≤24B 截断、不足不补空格、先清行再渲染）**、94 清屏、96 亮度（00=自动调光，非 0 按 lightLev=(val+1)/32 映射 1~8 档）、99 通行灯（同步显示颜色）、98 黄闪；查询 A0 → A1~A8 每行独立帧（固定 16B 应答兼容工具，参考项目无应答实现）、B6/B9/B8 → 回显当前状态。**与 RLS 区分**：RLS 第二字节 0xFE(254) 被治超 probe 显式排除（长度上限放宽至 FF 后 0xFE 落入合法区间，不排除会把 RLS 帧吞掉并 WAIT 卡死链式），RLS probe 亦要求第二字节 0xFE，双向快拒成立。
 - **帧头冲突纪律**：MTC '{' 与青海 '{' 同帧头——MTC probe 以「'}' 定界变长扫描 + 上限 74B」认领，完整青海帧由青海 probe 先认领（qh_proto_init 先注册，源码收录序 QH 在前）；残余风险两类：①青海 '3' 帧总长 ≤74 且数据段含 '}' 字节（GBK 尾字节可为 0x7D）且半帧到达时被 MTC 截断认领，②青海 'A'/'B' 空数据帧与 MTC 7B 41/42 同长（QH probe 先认领）；量产由 EIDE 目录排除纪律兜底（doc/05 §6）；编译期互斥守卫 `g_brace_proto_guard` 链接期兜底强制（EIDE 多 `{` 族编入即 `multiple definition` 报错；Makefile 全协议构建经 `-DSTD_ALL_PROTO` 豁免）。

@@ -71,11 +71,21 @@
 | pixel_map + hub75_buff + row_dst + g_bsrr | **38208** |
 | **合计** | **38208** |
 
+> **2026-10-21 历史采样（1-577 3×4 = 192×128，EIDE `Debug`）**：CCM 只留两块整屏缓冲
+> `_1_577_pixel_map` 24576 + `_1_577_hub75_buff` 24576 = **49152**；查表 `g_bsrr`（1536）
+> 与 `_1_577_row_dst`（256）已移入普通 SRAM（CCM 预算不足，二者均是 CPU 独占查表）。
+> 上表 38208 为 3×3 历史口径（含两张表），保留备查。
+> **当前工作区（1-577 宏值 1×1 = 64×32）**：两块整屏缓冲各 2048B（驱动 CCM **4096B**），
+> `g_bsrr` 384 + `row_dst` 64 仍在 SRAM。
+
 CCM 中 **0 字节** ucHeap / RB / UART DMA。
 
-> ⚠ **例外（非显存对象）**：重庆 CQ 帧队列/缓冲 6377B（2026-08-20）与贵州治超协议
-> 队列/任务帧缓冲 1136B（2026-09-14）为 CPU 独占访问的协议缓冲，因 SRAM 余量不足破例置
-> CCM——明细见本页 §7 与文末修订。
+> ⚠ **例外（非显存对象）**：CCMRAM 现主要由「整屏显存 + 23 个静态任务栈/TCB + 内核
+> idle/timer 缓冲」构成，见 §8.2。协议数据缓冲**不再**占用 CCM——重庆 CQ 的
+> 队列体/cb/帧缓冲/JSON·文本缓冲 6377B 已于 **2026-10-21 移入普通 SRAM**（原 2026-08-20
+> 破例入 CCM 的决定在 1-577 改 3×4 后不可维持，见文末修订）；贵州治超 1136B、
+> 云南治超 1152B、新疆 1668B、广西 2056B 仍按原样置 CCM（当前 `Debug` 均未编入）。
+
 
 ---
 
@@ -120,20 +130,22 @@ CCM 中 **0 字节** ucHeap / RB / UART DMA。
 | 贵州 | 3 | 801 | 新增（payload 259，与青海同构；13 命令含 0x01/0x02） | — EIDE 排除 |
 | 云南 | 3 | 801 | 新增（payload 259，与青海/贵州同构；13 命令含 0x01/0x02） | — EIDE 排除 |
 | 安徽 | 3 | 807 | 新增（payload 261 = 数据长 1B 上限；长度字段定界、CRC 文档注明不校验）；**队列体+cb+任务帧缓冲为静态 SRAM**（与青海/贵州/云南同，用户裁决 2026-09-04；+1156B SRAM = queue_buf 807 + cb 80 + 帧缓冲 269） | ✅ 编入（SRAM） |
-| 重庆CQ | 3 | 3156 | 新增（payload 1044，JSON `{` 定界 + 12B 二进制）；**队列体+任务帧缓冲+JSON/文本缓冲置 CCMRAM**（SRAM 全协议构建仅余 ~1.9KB；CPU 独占访问无 DMA，见文末修订） | ✅ 编入（CCM） |
+| 重庆CQ | 3 | 3156 | 新增（payload 1044，JSON `{` 定界 + 12B 二进制）；**队列体/cb/任务帧缓冲/JSON·文本缓冲 = 6377B 已于 2026-10-21 移入静态 SRAM**（此前 2026-08-20 曾置 CCMRAM，1-577 改 3×4 后 CCM 溢出 3164B ⇒ 搬回 SRAM）；**任务栈/TCB 仍置 CCMRAM** | ✅ 编入（SRAM） |
 | 贵州治超 | 3 | 792 | 新增（"TCLY" 帧族，payload 256）；**队列体+cb+任务帧缓冲 1136B 置 CCMRAM**（ALL 口径 SRAM 余量仅 496B，CPU 独占访问无 DMA） | — EIDE 排除 |
 | 云南治超 | 3 | 801 | 新增（YN_1.3.0 `{` 帧族，payload 255 = 参数区 1B 长度上限、帧 ≤259，与云南常规同构；'6'/'7'/'9' 文档明示治超屏不开发 → probe 快拒）；**队列体+cb+任务帧缓冲置 CCMRAM**（1152B = queue_buf 801 + cb 80 + 帧缓冲 267 + 对齐）；属 `{` 帧族 → 定义 `g_brace_proto_guard` 守卫，量产与其它 `{` 族目录二选一 | — EIDE 排除 |
 | 新疆费显 XJ | 3 | 246 | 新增（协议文档「费额显示器通讯协议 2024年」，`FF DC` + 长度 = 整帧总长 + 命令 + BCC；payload 74 = 'T' 文本 4 行上限 10+4×16；9 命令最小集，`'D'`/彩色行不实现）；**队列体+cb+任务帧缓冲 + 任务栈/TCB 置 CCMRAM**（实测增量 1544B = queue_buf 246 + cb 80 + 帧缓冲 82 + 栈 1024 + TCB 100 + 对齐）；**只 acquire 不 provide RB**（RS485/RS232 槽体由既有协议提供）；SRAM 侧 32B（mask×2/句柄/心跳时刻/标志） | — EIDE 未收录（待用户裁决） |
 | 广西费显 GX | 3 | 636 | 新增（`AA + addr + BB + 双字节命令 + data + FF`；payload 204 = 显示文本 192B + 头 11B + 结束码；其余命令定长 ≤103B）；**队列体+cb+任务帧缓冲 + 任务栈/TCB 置 CCMRAM**（**实测 2056B** = queue_buf 636 + cb 80 + 帧缓冲 212 + 栈 1024 + TCB 100 + 对齐 4；A/B 双构建实测 `.text +4824` / `.rodata +464` / `.data +8` / `.ccmram +2056` / `.bss +128`）；**自备 RS485/RS232 两槽 `RB_PROVIDE_WEAK` 槽体后再 acquire**（多协议口径 weak 合并、零额外 SRAM，单协议目标必需）；SRAM 侧 136B（bss 128 + data 8；mask×2/句柄/定时状态/字号字型/开机界面缓存）+ 自备槽体 1536B（多协议口径被同槽 weak 合并、不占）；2026-10-20 接入，详见 doc/21 §4 | — EIDE 基线排除（按需点选） |
 
-> **重庆CQ 内存例外（2026-08-20）**：CQ 队列 `s_cq_queue_buf` 3156B + `s_cq_queue_cb` 80B +
-> 任务帧缓冲 1052B + JSON 缓冲 1045B + 文本缓冲 1044B = **6377B 置 `.ccmram`**。
-> 理由：全协议 dev 构建 SRAM 仅余 ~1.9KB，CQ 帧队列 3236B 无法入 SRAM；
-> 这些缓冲为 CPU 独占访问（osMessageQueue 静态内存经 CPU memcpy 读写、无 DMA/ETH），
-> CCMRAM 可用（Makefile 1-260 显存 2432B；EIDE 1-577 口径 38208B + 6377B 亦不超 64KB）。
-> cJSON 解析树为 **FreeRTOS 堆瞬时分配**（钩子 pvPortMalloc/pvPortFree，ucHeap 36KB
+> **重庆CQ 内存例外（2026-08-20 立项 → 2026-10-21 撤销）**：CQ 队列 `s_cq_queue_buf` 3156B +
+> cb 80B + 任务帧缓冲 1052B + JSON 缓冲 1045B + 文本缓冲 1044B = **6377B**。
+> 2026-08-20 因全协议 dev 构建 SRAM 仅余 ~1.9KB，破例置 `.ccmram`；
+> **2026-10-21 起改置普通 SRAM（`.bss`）**——1-577 驱动改 3×4（192×128）后 CCM
+> 需求 68,700B 超预算 3,164B，经用户裁决保留重庆模块、按「CCM 优先给显存」原则把这批
+> CPU 独占数据缓冲搬回 SRAM（实测 SRAM 116,816B / 余 14,256B，CCM 60,532B / 余 5,004B）。
+> 二者均为 CPU 独占访问（osMessageQueue 静态内存经 CPU memcpy 读写、无 DMA/ETH）。
+> cJSON 解析树仍是 **FreeRTOS 堆瞬时分配**（钩子 pvPortMalloc/pvPortFree，ucHeap 36KB
 > 内支出，解析后 `cJSON_Delete` 归还）。`cq_proto_handle_task`/`cq_proto_timer_task`
-> 各 1KB 栈（ucHeap，地区协议处理任务 +1KB、定时任务 +1KB）。
+> 各 1KB 栈 + TCB 仍静态落 CCMRAM（`PL_TASK_STATIC_STORAGE`，共 2248B）。
 
 > **安徽内存记账（2026-09-04 修订，用户裁决：与青海/贵州/云南同 SRAM）**：安徽队列
 > `s_anhui_queue_buf` 807B + `s_anhui_queue_cb` 80B + 任务帧缓冲 269B + mask/句柄 12B
@@ -336,7 +348,7 @@ text/rodata 为 **164068 / 197800**（1-263）与 **164324 / 197880**（22_1703�
 | 对象 | DISP=1_263 | DISP=22_1703 |
 |---|---|---|
 | 模组显存 + row_dst + 查表 | `_1_263_pixel_map` 14336 + `_1_263_hub75_buff` 14336 + `_1_263_row_dst` 128 + `g_bsrr` 768 = **29568** | `_22_1703_pixel_map` 14336 + `_22_1703_hub75_buff` 14336 + `_22_1703_row_dst` 128 + 合并表 `tab_g/b/e/c/f` **2848** = **31648** |
-| CQ 例外（2026-08-20） | `s_cq_queue_buf` 3156 + cb 80 + 任务帧缓冲 1052 + JSON 1045 + 文本 1044 = **6377** | 同 |
+| CQ 例外（2026-08-20，**2026-10-21 已移出 CCM 改置 SRAM**） | `s_cq_queue_buf` 3156 + cb 80 + 任务帧缓冲 1052 + JSON 1045 + 文本 1044 = **6377 → 现 0**（本表为 2026-09-14 历史采样） | 同 |
 | 贵州治超协议（2026-09-14，CCM 例外 2） | `s_gz_ol_queue_buf` 792 + `s_gz_ol_queue_cb` 80 + `msg_buf` 264 = **1136**（**SRAM 无法容纳**：ALL 口径余量仅 496B；CPU 独占访问无 DMA/ETH，CQ 先例） | 同 |
 | 段对齐 | 3 | 3 |
 | **合计** | **37084** | **39164** |
@@ -431,6 +443,8 @@ text/rodata 为 **164068 / 197800**（1-263）与 **164324 / 197880**（22_1703�
   + 6377（CQ 例外）+ 1136（贵州治超队列）+ 3（对齐）。**该文件属用户实验态**——宏改成 1×1
   （32×16）时 ccmram = 11420B（差值 **27744B**），可用于**反推板上镜像的屏体几何**
   （判据：`size -A` 的 `.ccmram` + `nm | grep dev_display`）。
+  > 〔2026-10-21〕本条算式为历史值：CQ 例外 6377B 已移出 CCM 改置 SRAM，现 22_1703 口径
+  > 的 CCM 应再减 6377B。
 - 默认口径 elf md5（本轮最终构建，诊断 ON）：**`57092a95337eb32d8b49e9583bd366a7`**（hex
   `1caefff99d86051d4aba1f661e2c18ec`；重复 `make` 0 编译 0 链接、md5 不变）。
   **注意**：横幅内嵌 `__DATE__/__TIME__`（`app_boot.c`），**重新编译必然改 md5**——
@@ -743,6 +757,14 @@ arm-none-eabi-nm -S build/Debug/Project_STD.elf | grep -E 'ucHeap|rb_provide_.*_
   - **脚本**：`mm_frame_sim.py` 142 → **159/159**；`check_display_guards.py`
     **16/16 + 99/99**（+2 条硬断言：红叉注册点判空 / 回调判空）；`check_guard_disasm.py`
     原操作零丢失；`check_eide_targets.py` **40/45**（口径差异，非回归）。详见 doc/16 §14。
+- 2026-10-21（1-577 改 3×4 = 192×128 后的 CCM 腾挪）：`_1_577_MODULE_COLS` 3→4 使驱动 CCM
+  需求 38,208 → **50,944B**，全项目 **68,700B** 超预算 3,164B（链接失败）。用户裁决保留重庆模块：
+  CQ 的 6,377B 数据缓冲（队列体/ cb / 任务帧缓冲 / JSON·文本缓冲）与 1-577 的 `g_bsrr` 1,536B +
+  `_1_577_row_dst` 256B 移入普通 SRAM（合计 8,169B）。EIDE `Debug` 全量重建（0 error / 0 warning）：
+  `.ccmram **60,532B**（余 5,004B）`、`.data 796 / .bss 113,452 / ._user_heap_stack 2,564` ⇒
+  **SRAM 合计 116,812B（余 14,260B）**、FLASH 242,956B 不变。`nm` 核验：CQ 五个数据符号与 1-577
+  两表均在 `0x2000_xxxx`，CQ 两栈/TCB 与 `pixel_map`/`hub75_buff` 仍在 `0x1000_xxxx`。
+  详见 §8.4.9。
 
 
 ---
@@ -1227,6 +1249,52 @@ target 现状（`LDI + 四川 ETC/MTC/治超 + dev_display_1_969.c` + 标准厂�
   与若干非探针功能改动；**探针删除不改静态数据布局**（探针只加 RTT 调用与只读计时），故本表即结案
   构建的净版数字。
 
+### §8.4.9 2026-10-21 复采（1-577 改 3×4 = 192×128；CQ 数据缓冲与 1-577 两张表移入 SRAM）
+
+> **现状（工作区宏值 1-577 = 1×1 = 64×32）**：驱动 CCM 为 4096B（两缓冲各 2048B），
+> `g_bsrr` 384 + `_1_577_row_dst` 64 仍在 SRAM；下文本节为 3×4 口径的历史采样，
+> CQ 数据缓冲移入 SRAM 的决定与实测数字仍然有效（CQ 不随几何回退）。
+
+**背景**：`dev_display_1_577.c` 的 `_1_577_MODULE_COLS` 由 3 改 4（192×96 → 192×128），
+两块整屏缓冲各 +6144B、`row_dst` +64B、`g_bsrr` +384B ⇒ 驱动 CCM 由 38,208 涨到 **50,944**，
+全项目 CCM 达 **68,700B**，链接报 `region CCMRAM overflowed by 3164 bytes`。
+
+**用户裁决方案（2026-10-21）**：保留重庆 CQ 模块，把「CPU 独占、无 DMA」的数据缓冲移出 CCMRAM：
+
+| 文件 | 对象 | 改前 | 改后 | 字节 |
+|---|---|---|---|---|
+| `app_cq_proto.c` | `s_cq_queue_buf` | `.ccmram` | `.bss` | 3156 |
+| `app_cq_proto.c` | `s_cq_queue_cb`（`StaticQueue_t`） | `.ccmram` | `.bss` | 80 |
+| `app_cq_proto.c` | `msg_buf`（`cq_proto_handle_task` 内 static 帧缓冲） | `.ccmram` | `.bss` | 1052 |
+| `app_cq_proto_parse.c` | `s_cq_json_buf` | `.ccmram` | `.bss` | 1045 |
+| `app_cq_proto_parse.c` | `s_cq_text_buf` | `.ccmram` | `.bss` | 1044 |
+| `dev_display_1_577.c` | `g_bsrr` | `.ccmram` | `.bss` | 1536 |
+| `dev_display_1_577.c` | `_1_577_row_dst` | `.ccmram` | `.bss` | 256 |
+| | **合计移出 CCM** | | | **8169** |
+
+**保留在 CCMRAM**：`s_task_cq_handle_*` / `s_task_cq_timer_*`（两栈 2×1024 + 两 TCB 2×100）、
+`_1_577_pixel_map` / `_1_577_hub75_buff`（各 24576）。
+
+**实测（EIDE `Debug`，`unify_builder --rebuild`，195 个 .c，0 error / 0 warning）**：
+
+| 口径 | `.data` | `.bss` | `._user_heap_stack` | SRAM 合计 | SRAM 余量 | `.ccmram` | CCM 余量 |
+|---|---|---|---|---|---|---|---|
+| 改前（链接失败） | 796 | 105280 | 2564 | **108640** | 22432 | **68700**（溢出 3164） | −3164 |
+| **改后** | 796 | **113452** | 2564 | **116812**（region 报 116816） | **14256** | **60532** | **5004** |
+
+* CCM 构成（map 实测，对象级）：`dev_display_1_577.o` **49152** + `app_cq_proto.o` **2252**
+  （两栈 2048 + 两 TCB 200 + 对齐 4）+ `app_boot.o` 1740 + `app_rs232.o` / `app_rs485.o` /
+  `app_iap.o` / `app_dispatch.o` / `app_factory_test.o` / `dev_display.o` 各 1124 +
+  `app_light_sensor.o` 612 + 段间填充 20 = **60532**。
+* SRAM 增量 = 6377（CQ 四项）+ 1792（1-577 两表）= 8169，实测 **+8176**（差 7 = 对齐）。
+* FLASH 242,956B 不变（纯段属性搬移，无代码增删）。
+* `nm` 核验：`s_cq_queue_buf` @ `0x20002394`、`s_cq_queue_cb` @ `0x20002fe8`、`msg_buf.0` @
+  `0x20001f6c`、`s_cq_text_buf` @ `0x20003050`、`s_cq_json_buf` @ `0x20003464`、
+  `g_bsrr` @ `0x2000554c`、`_1_577_row_dst` @ `0x2000544c`（均 `0x2000_xxxx`）；
+  `s_task_cq_handle_stack` @ `0x100011a0`、`s_task_cq_timer_stack` @ `0x10000d38`、
+  `_1_577_pixel_map` @ `0x10008c74`、`_1_577_hub75_buff` @ `0x10002c74`（仍 `0x1000_xxxx`）。
+* 该口径 `Debug` 未编入广西模块（`objlist` 无 `app_gx_proto`），其 CCM 2056B 现状未受影响。
+
 ### §8.5 永久诊断与错误处理（**设施已随 2026-09-29 瘦身轮删除；RTT 底层保留**）
 
 | 设施（历史） | 位置 | 原作用 |
@@ -1266,7 +1334,7 @@ target 现状（`LDI + 四川 ETC/MTC/治超 + dev_display_1_969.c` + 标准厂�
 | 维度 | 事实 |
 |---|---|
 | 收益 | SRAM 再腾出 **36864B**（SRAM 余量 2136B → ≈39KB），彻底消除「任务多即堆爆」的结构性风险 |
-| **容量硬冲突** | CCM 现余 **27204B** < 36864B ⇒ **装不下完整 36KB 堆**；需同时缩 `configTOTAL_HEAP_SIZE` 或把 CQ/GZ_OL/YN_OL 队列体（合计 8665B）迁回 SRAM，才刚好装得下 |
+| **容量硬冲突** | CCM 现余 **5004B**（2026-10-21 起，见 §8.4.9）< 36864B ⇒ **装不下完整 36KB 堆**；CQ 队列体 6377B 已迁回 SRAM，仍需再迁 GZ_OL/YN_OL（2288B）或缩 `configTOTAL_HEAP_SIZE` 才谈得上 |
 | 政策冲突 | 与 §02 §1③「**堆不得长期占 CCM**」直接冲突；该条正是 Phase A 从 CCM 回退 SRAM 的结论（`freertos_heap_ccm.c` 已删除，见 §02 §5 / 06-03） |
 | **DMA 审计门禁（必须先做）** | 一旦堆指针可能进 DMA，即静默数据损坏。需逐个确认 ucHeap 分配物**从不**交给：`pl_spi_transmit/receive_dma`（W25Qxx）、`pl_uart_start_rx`（RS485/RS232 乒乓缓冲）、ETH DMA（`ETH_RxBuffers`）与 `netbuf_ref` 引用的载荷。**现状风险点**：LwIP 的 `ram_heap`/`memp` 池是独立静态池（不走 ucHeap，`MEM_SIZE`/`PBUF_POOL` 在 `.bss`），故 LwIP 侧大概率安全；真正的门禁是「**禁止把 `pvPortMalloc` 的返回值直接交给任何 DMA 外设**」这条纪律能否长期守住 |
 | 建议 | **暂不实施**；若未来 SRAM 仍不足，优先用选项 B + 继续静态化，而非动堆 |

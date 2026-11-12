@@ -14,7 +14,7 @@
 >   `app_cq_proto_parse.c`（JSON/二进制纯解析）、`app_cq_proto_cmd.c`（命令执行/位图/故障屏）；
 >   **上电画面不实现**（2026-08-21 撤销 `app_cq_proto_default.c`，使用系统默认显示「欢迎行驶\n高速公路」）；
 > - Makefile `PROTO ?= ALL` / `PROTO=CQ`（剔除 LDI 目录 + `-DPROTO_CHONGQING`）；
-> - 队列深度 3、payload 1044、msg 1052、静态体 3156B（**置 CCMRAM**，见 doc/06-04）；
+> - 队列深度 3、payload 1044、msg 1052、静态体 3156B（**2026-10-21 起数据缓冲在 SRAM、任务栈/TCB 仍在 CCMRAM**，见 doc/06-04 §8.4.9）；
 > - **端口语义（2026-08-21 方案 B 定稿：TCP/UDP 端口彻底分离）**：Sector1.net_cfg
 >   新增 `udp_port`（CQ UDP 业务口专有，setip 写入，默认 20103）；业务口
 >   `PROTO_CHONGQING` 构建读 `net_cfg.udp_port`（有效即用，无效/0 回退 20103）；
@@ -125,7 +125,7 @@ UDP 收包 (业务口 20103 / 搜索口 10011)
   → cq_proto_probe_frame
        ├─ '{' → 花括号深度定界 → READY (JSON 帧)
        └─ FF FF + 固定 12B 特征匹配 → READY (二进制帧)
-  → g_cq_queue（静态队列，置 CCMRAM）
+  → g_cq_queue（静态队列，数据缓冲 2026-10-21 起在 SRAM）
   → cq_proto_handle_task
        ├─ JSON → cJSON_Parse（钩子=FreeRTOS 堆）→ "cmd" 查表 → g_cq_cmd_table[]
        └─ BIN  → cq_execute_cmd 内 _cq_exec_bin_reboot / _cq_exec_bin_search
@@ -434,7 +434,7 @@ EIDE defineList）。关闭时心跳不计数、不渲染（`s_cq_sync_counter` 
 | Q19. screen 命令 | **仅记录不生效**。裸机 `cmd_BoardSet` 写 Flash 切模组的语义不迁移（STD 模组适配在 dev_display_1_2xx 中实现） |
 | Q20. text1 行号限制 | **ln4 仅字号 ≤24，ln5~7 仅 ≤16**，超限跳过该行（执行层判定）；行超出屏高跳过 |
 | Q21. full 颜色=3 | 协议文档说"白色"，红绿双基色屏无法物理显示纯白，**映射红绿全亮即黄** |
-| Q22. 队列/内存（新增） | 深度 3 / payload 1044 / msg 1052 / 静态 3156B + 任务帧缓冲 1052B + JSON/文本缓冲 1045+1044B，**全部置 CCMRAM**（SRAM 全协议构建仅余 ~1.9KB；CPU 独占访问无 DMA，安全） |
+| Q22. 队列/内存（新增） | 深度 3 / payload 1044 / msg 1052 / 静态 3156B + 任务帧缓冲 1052B + JSON/文本缓冲 1045+1044B，**2026-10-21 起置普通 SRAM**（原 2026-08-20 因 SRAM 余量不足置 CCMRAM；1-577 改 3×4 后 CCM 溢出 3164B，按「CCM 优先给显存」原则搬回 SRAM，CPU 独占访问无 DMA，安全；任务栈/TCB 仍在 CCM） |
 | Q23. dev 构建 10011 二进制帧（2026-08-21 二次实态修正） | 全协议 dev 构建下 10011 口 12B 二进制帧**先经 LDI probe 探测**：CQ 12B 帧 len=00 00 00 02 且 CRC16-XMODEM 恰好通过 LDI 校验——**LDI probe 对 `data_len==2` 显式 FAKE 放行，CQ probe 认领该帧**（「LDI 先探测、FAKE 放行、CQ 收单」）。修复前 LDI 沿身份校验路径 SKIP 吞掉 CQ 搜索/重启帧（cfg_valid 下 data_len<18 → SKIP），CQ 12B 在 10011 无响应；原「CQ 帧 len 域全 0」表述与实态不符，已修订 app_cq_proto.c 头注释与 doc/05-01 §6 |
 | Q24. 业务端口 bug（新增，2026-08-21 修复） | dev 共存构建（LDI 编入）下 `_udp_cq_read_port()` 无条件读 Sector1 `net_cfg.port`，而 `ldi_ctx_init` 空/损坏扇区写回 LDI 出厂记录 port=9528 → CQ 业务口错绑 9528（UDP 20103 无响应、9528 反被 CQ 认领）。修复：`#ifdef PROTO_CHONGQING` 才读 Sector1（无效/0 回退 20103），`#else` 固定 20103；搜索应答 port 字段改报 `app_udp_cq_get_port()`。**2026-08-21 方案 B 二次修复（根除）**：Sector1.net_cfg 新增 `udp_port` 字段与 TCP 口彻底分离——CQ 构建改读 `udp_port`（setip 写入），`port` 恒为 TCP 业务口（LDI/IAP 生态）不再被 setip 污染。LDI 残留记录靠「擦 Sector1 出厂化」纪律清理（flash_all.sh 默认烧后即擦）。详见 B.11 |
 
@@ -445,7 +445,7 @@ EIDE defineList）。关闭时心跳不计数、不渲染（`s_cq_sync_counter` 
 1. **JSON 粘包/半包**：UDP 通常一包一帧，但仍按流式 probe 写（花括号深度扫描）。
 2. **花括号定界**：文本字段含 `}` 时同裸机脆弱；GBK 尾字节 0x5C（`\`）落入 JSON 字符串会被 cJSON 当转义符——已记录为已知限制。
 3. **亮度档位**：协议 0~15 vs 硬件 8 级，映射 `level/2+1`（上限 8）。
-4. **内存**：cJSON 树为 FreeRTOS 堆瞬时分配（钩子 pvPortMalloc/pvPortFree），帧长 ≤ 1044；队列/缓冲静态体置 CCMRAM（见 doc/06-04）。
+4. **内存**：cJSON 树为 FreeRTOS 堆瞬时分配（钩子 pvPortMalloc/pvPortFree），帧长 ≤ 1044；队列/缓冲静态体置普通 SRAM（2026-10-21 起；任务栈/TCB 仍在 CCMRAM），见 doc/06-04 §8.4.9。
 5. **编码**：text1/voice1 的 t 字段为 GB2312 字节直通（FONT_ENC_GBK 渲染 / 语音板 GBK 直送），不转码。
 6. **TTS 串口波特率**：需与语音控制板硬件规格对齐。
 7. **text1 行号限制**：ln4 仅支持字号 ≤24，ln5~7 仅支持字号 ≤16；执行层判定超限跳过该行。
@@ -558,7 +558,7 @@ PROTO=CQ 构建 `nm` 无 `ldi_` 符号（0 个）；PROTO=ALL 反汇编 `_udp_cq
 | 25 | 工厂测试 vs warn1 | `cq_proto_timer_task` | OK（已注释）：warn1 倒计时在工厂测试期间**不暂停**（裸机 hsCnt 同 ISR 口径）；心跳计数暂停（Q17）。裸机源码不在本仓库，逐行核对缺口已记入注释 |
 | 26 | cq_proto_sync_reset 调用点 | `app_cq_proto.c` `cq_proto_handle_task` | OK（2026-08-21 宽松语义 B.7.2）：帧结构合法的 JSON（OK / ERR_CMD / ERR_PARAM）均复位；仅 ERR_FRAME 不复位；二进制帧（重启/搜索）不复位 |
 | 27 | 双 mask 注册失败路径 | `cq_proto_init` | OK：第一 mask==0 即 return（不建任务）；第二 mask==0 时 bind/set_frame_queue 对称跳过，队列仍建（第一 mask 用） |
-| 28 | CCM 队列越界 | `app_cq_proto.c` | OK：`CQ_PAYLOAD_MAX ≤ RB_SIZE_RJ45`（源码契约注释）；队列体 3×1052=3156 = mq_size；CCM 总量 ~6.3KB（64KB 池内） |
+| 28 | CCM 队列越界 | `app_cq_proto.c` | OK：`CQ_PAYLOAD_MAX ≤ RB_SIZE_RJ45`（源码契约注释）；队列体 3×1052=3156 = mq_size；缓冲静态体 6377B（2026-10-21 起在 SRAM，此前在 CCM 64KB 池内） |
 | 29 | 网络配置应用时序（原 _cq_net_cfg_apply，2026-08-21 移交 app_net_boot） | `app_net_boot.c` `app_net_boot_apply` / `app_boot.c` init_task | OK：`dev_eth_start()` 在 `sw_board_init()`（sw_initcall）之前调用，`pl_net_set_ip` 在 eth 启动后执行；有效性判定 ip 非 0 + port 1~65535，空/损坏写本构建默认落盘 |
 | 30 | 协议一致性偏差 | 全部 | 记录：modify/warn1 level/pic1/voice_play1 不实现（与方案一致）；screen 仅记录；voice_control1 grade=level/2+1 上限 7 → dev_rs232_voice_volume 原样透传（驱动无值域校验，grade 域 1~7，符合语音板 0~7 约定子集） |
 | 31 | CH_ID_UDP_CQ=7 边界 | `app_dispatch.h` | OK：channels[CH_ID_MAX=8]，索引 7 合法 |

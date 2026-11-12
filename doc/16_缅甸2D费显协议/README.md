@@ -199,6 +199,23 @@
   本轮就是「只改这一处」的实例（三条 `active_low` 由 `true` 改 `false`，驱动/接管代码零改动）。
 - Platform 增量（Application 层不碰 HAL）：`pl_gpio_config_output()`（推挽输出）、
   `pl_gpio_release_exti()`（按线摘 EXTI）；驱动电平仍用既有 `pl_gpio_write()`。
+- **与设备层 `Device/TrafficLight/DryNode.c` 的关系（2026-11-11 新增）**：同一组脚 PE12/PE11/PE10
+  现由两处各自接管——本协议 `mm_apply_init()` 与设备层干节点后端（`Device/TrafficLight/DryNode.c`）；
+  两处的引脚与电气配置（推挽、无上下拉、低速）一致，但**极性各自独立**：本协议 `s_mm_lamp_map`
+  为高有效（2026-09-28 定标），设备层 `DryNode.c` **当前文件值 `_DRY_NODE_ACTIVE_LOW = 0` 也是
+  高有效 ⇒ 两者一致**。若把该宏改成 `1`（低有效），两者极性相反、会互相覆盖，此时必须二选一
+  （推荐排除本协议）或把宏改回 0。**2026-11-11 J-Link 实测（宏 0）**：`GPIOE MODER = 0x01501555`
+  （PE10/11/12 均输出）、`GPIOE ODR = 0x00001006` ⇒ PE12 = 1 / PE11 = 0 / PE10 = 0。
+  **构建纪律：编入 `DryNode.c`
+  时必须排除 RLS**（RLS 干接点轮询会把本板驱动的 PE12/PE11/PE10 电平读回、判成「车道关闭」并抢屏）。
+  **时序（2026-11-11 补强）**：本模块 `mm_apply_init()` 在 `sw_app` 级，设备层另有
+  `sw_post_initcall(_dry_node_default_state_assert)` 在 **sw 段最后一级**再落一次默认态
+  （先写目标电平 → 恢复推挽输出 → `apply(RED)`）⇒ 同编时**最终稳态由设备层落定**为
+  「红灯点亮电平 + 两箭头熄灭电平」（当前 0 口径 = PE12 高 / PE11、PE10 低）；
+  若与本模块极性不一致，二者会互相覆盖（见上一条），必须按同一极性对齐。
+  **设备层互锁（2026-11-11）仅作用于 `dev_traffic_light_apply/set` 路径**（态势组
+  `RED/ARROW_LEFT/ARROW_RIGHT` 至多一位），**不改变本模块的逐帧直驱语义**——
+  本模块按帧逐灯驱动，多灯同亮仍取决于上位机帧序列。
 
 ### 4.2 EXTI 接管与安全论证（阶段二核心，逐条可复核）
 
@@ -323,6 +340,11 @@ RS232 槽（USART3）既有协议首字节：`0x0A`（四川 ETC）/ `0x5A`（�
 | `.analysis/myanmar/check_eide_targets.py`（**已随 `.analysis` 移除**） | **EIDE 目标校验（结构不变量口径）+ 编译集/CCM 预算**（**2026-10-08 改写**：只校验 I1~I8 结构不变量 + 输出当前集合；不再锁「Debug 必须 = 某集合」；`.eide/eide.yml` 只读不改）。**现行 14/15：唯一失败 = Debug 的 I6（`PROTO_CHONGQING` 定义但 CQ 模块未编入 = C3 混编，待用户在 GUI 二选一）**；另有与 `build/<target>/builder.params` 的对拍（差异只报信息）与 `--emit-make [--target T]`（生成等价口径，无显示时 `SRC_DISPLAY` 置空） |
 
 ### 7.2 接入清单（对照 doc/08_协议模块接入规则/04_接入检查清单.md）
+
+> **与设备层的关系（2026-11-11）**：PE12/PE11/PE10 的接管已另有设备层实现
+> `Device/TrafficLight/DryNode.c`（车道灯后端，与本模块配置/极性一致、共存行为不变；
+> **编 DryNode 时须排除 RLS**）。本模块仍直接驱动这三根脚，二者同编 = 同一组脚被双重驱动
+> （结论见 §4.1 末条），阶段 2 可改为消费设备层 API，本轮不动本模块。
 
 - [x] probe 纯函数（只 `rb_peek`，无 `rb_read`/`rb_skip`/全局写）
 - [x] `avail == 0` → FAKE；首字节快拒；`*total_len` 仅 READY/SKIP 写
