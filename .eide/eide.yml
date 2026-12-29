@@ -154,6 +154,12 @@ virtualFolder:
                 - path: Application/Src/ProtocolParser_GuangXi/app_gx_proto_parse.c
                 - path: Application/Src/ProtocolParser_GuangXi/app_gx_proto_cmd.c
               folders: []
+            - name: ProtocolParser_YunNan_Infor
+              files:
+                - path: Application/Src/ProtocolParser_YunNan_Infor/app_yn_infor_proto.c
+                - path: Application/Src/ProtocolParser_YunNan_Infor/app_yn_infor_proto_parse.c
+                - path: Application/Src/ProtocolParser_YunNan_Infor/app_yn_infor_proto_cmd.c
+              folders: []
     - name: Drivers
       files: []
       folders:
@@ -430,7 +436,6 @@ targets:
       defineList:
         - USE_HAL_DRIVER
         - STM32F407xx
-        - PROTO_CHONGQING
       incList:
         - Core/Inc
         - Drivers/CMSIS/Include
@@ -461,6 +466,7 @@ targets:
         - Application/Inc/ProtocolParser_GuiZhou
         - Application/Inc/ProtocolParser_GuiZhou_Overload
         - Application/Inc/ProtocolParser_YunNan
+        - Application/Inc/ProtocolParser_YunNan_Infor
         - Application/Inc/ProtocolParser_YunNan_Overload
         - Application/Inc/ProtocolParser_ChongQing
         - Application/Inc/ProtocolParser_Anhui
@@ -479,8 +485,8 @@ targets:
       - <virtual_root>/Drivers/BSP/RingBuff/Ringbuffer.c
       - <virtual_root>/Drivers/BSP/Display/scan.c
       - <virtual_root>/Device/Display/dev_display_p20.c
-      - <virtual_root>/Application/protocol/ProtocolParser_YunNan
       - <virtual_root>/Device/Display/dev_display_22_1703.c
+      - <virtual_root>/Application/protocol/ProtocolParser_YunNan
       - <virtual_root>/Application/protocol/ProtocolParser_YunNan_Overload
       - <virtual_root>/Application/protocol/ah
       - <virtual_root>/Application/protocol/rls
@@ -499,6 +505,7 @@ targets:
       - <virtual_root>/Application/protocol/ProtocolParser_QingHai
       - <virtual_root>/Device/LaneLight/dev_LaneLight_DryContact.c
       - <virtual_root>/Device/Display/dev_p5_64x32_.c
+      - <virtual_root>/Application/protocol/ProtocolParser_ChongQing
       - <virtual_root>/Device/Display/dev_display_1_969.c
       - <virtual_root>/Device/Display/dev_display_1_543.c
     settings:
