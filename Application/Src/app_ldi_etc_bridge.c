@@ -21,28 +21,35 @@
 #define ETC_CMD_ALARM_OFF   (0x39U) /* 黄闪关 */
 #define ETC_CMD_HEARTBEAT   (0x08U) /* 周期心跳（现场口径，非协议文档 0x50） */
 #define ETC_CLEAR_BYTE      (0x20U) /* 显示数据首字节 0x20 = 清屏 */
+#define ETC_PAD_BYTE        (0x20U) /* 定长数据区的尾部填充 */
 #define ETC_ROW_FULL        (0x00U)
-#define ETC_ROW_LINE_MAX    (0x06U)
+#define ETC_ROW_LINE_MAX    (0x06U) /* LDI 行号上限（对端实有 4 行，见 doc/20 §6） */
+#define ETC_LINE_BREAK      (0x0AU) /* LDI 换行（执行层由 '_' 就地改写而来） */
+#define ETC_LINE_SEP        (0x5FU) /* 旧版对端可识别的行分隔符 '_' */
 
-/* 数据上限：单行 24B / 全屏 145B（帧总长 ≤149B = 头 3 + 数据 + 尾 1） */
-#define ETC_DATA_MAX_LINE (24U)
-#define ETC_DATA_MAX_FULL (145U)
-#define ETC_FRAME_MAX     (149U)
+/* 数据区为定长字段（1D 协议：全屏 56B = 28 汉字 / 单行 14B = 7 汉字）。
+ * 超过字段长度的显示帧对端判「协议无效」，短于字段长度则按顺序续显 →
+ * 组帧一律截断并按字段长度以 0x20 补齐。 */
+#define ETC_DATA_LEN_FULL (56U)
+#define ETC_DATA_LEN_LINE (14U)
+#define ETC_FRAME_MAX     (ETC_DATA_LEN_FULL + 4U)
 
 /** GBK 双字节首字节下限（≥ 0x81 视为与后一字节合成一个汉字） */
 #define ETC_GBK_LEAD_MIN (0x81U)
 
 /**
- * @brief  拷贝显示文本并按 ETC 约束过滤/截断。
- * @param  dst  目标缓冲（容量 ≥ max）
- * @param  text 源 GBK 文本
- * @param  len  源有效字节数
- * @param  max  允许写入的最大字节数（单行 24 / 全屏 145）
- * @return 实际写入字节数（可能为 0）
- * @note   0x0D 一律丢弃（与 ETC 帧尾定界符冲突）；
- *         截断点落在 GBK 双字节汉字中间时回退 1 字节（不劈开汉字）。
+ * @brief  把 LDI 文本写入 ETC 定长数据区。
+ * @param  dst    数据区（容量 ≥ width）
+ * @param  width  字段长度（全屏 56 / 单行 14）
+ * @param  text   源 GBK 文本
+ * @param  len    源有效字节数
+ * @return 写入的文本字节数（不含尾部填充；0 = 文本被过滤为空）
+ * @note   0x0D 一律丢弃（与 ETC 帧尾定界符冲突）；0x0A 还原为旧版行分隔符 '_'
+ *         （对端无换行语义，单字节控制符会被跳过或触发重同步）→ 数据区保证
+ *         不含 0x0A / 0x0D；截断点落在 GBK 双字节汉字中间时回退 1 字节；
+ *         余下空间以 0x20 填满字段。
  */
-static uint16_t _etc_copy_text(uint8_t *dst, const uint8_t *text, uint16_t len, uint16_t max)
+static uint16_t _etc_fill_data(uint8_t *dst, uint16_t width, const uint8_t *text, uint16_t len)
 {
     uint16_t n = 0;
 
@@ -53,27 +60,34 @@ static uint16_t _etc_copy_text(uint8_t *dst, const uint8_t *text, uint16_t len, 
             i++;
             continue;
         }
+        if (c == ETC_LINE_BREAK)
+            c = ETC_LINE_SEP;
 
         if (c >= ETC_GBK_LEAD_MIN) {
-            /* 双字节汉字：尾字节缺失或为 0x0D（异常序列）时只丢首字节 */
-            if ((uint16_t)(i + 1U) >= len || text[i + 1U] == ETC_FRAME_TAIL) {
+            /* 双字节汉字：尾字节缺失、为 0x0D 或为 0x0A（非法 GBK 序列）时只丢首字节 */
+            if ((uint16_t)(i + 1U) >= len || text[i + 1U] == ETC_FRAME_TAIL ||
+                text[i + 1U] == ETC_LINE_BREAK) {
                 i++;
                 continue;
             }
-            if ((uint16_t)(n + 2U) > max)
+            if ((uint16_t)(n + 2U) > width)
                 break; /* 放不下整个汉字 → 截断 */
             dst[n++] = c;
             dst[n++] = text[i + 1U];
             i += 2U;
         } else {
-            if ((uint16_t)(n + 1U) > max)
+            if ((uint16_t)(n + 1U) > width)
                 break;
             dst[n++] = c;
             i++;
         }
     }
 
-    return n;
+    const uint16_t used = n;
+    while (n < width)
+        dst[n++] = ETC_PAD_BYTE;
+
+    return used;
 }
 
 /**
@@ -107,19 +121,18 @@ void app_ldi_etc_display(uint8_t row, const uint8_t *text, uint16_t len)
     if (text == nullptr || len == 0U || row > ETC_ROW_LINE_MAX)
         return;
 
-    uint16_t max = (row == ETC_ROW_FULL) ? ETC_DATA_MAX_FULL : ETC_DATA_MAX_LINE;
+    uint16_t width = (row == ETC_ROW_FULL) ? ETC_DATA_LEN_FULL : ETC_DATA_LEN_LINE;
 
-    uint8_t frame[ETC_FRAME_MAX]; /* ≤149B，栈上；文本就地过滤入帧 */
-    uint16_t n = _etc_copy_text(&frame[3], text, len, max);
-    if (n == 0U)
-        return; /* 文本被过滤/截断为空 → 不发空帧 */
+    uint8_t frame[ETC_FRAME_MAX]; /* 定长字段 + 头尾，栈上；文本就地过滤入帧 */
+    if (_etc_fill_data(&frame[3], width, text, len) == 0U)
+        return; /* 文本被过滤为空 → 不发帧（整段 0x20 会被对端当清屏） */
 
-    frame[0]       = ETC_FRAME_HEAD;
-    frame[1]       = ETC_MODE_STATIC;
-    frame[2]       = row;
-    frame[3U + n]  = ETC_FRAME_TAIL;
+    frame[0]          = ETC_FRAME_HEAD;
+    frame[1]          = ETC_MODE_STATIC;
+    frame[2]          = row;
+    frame[3U + width] = ETC_FRAME_TAIL;
 
-    _etc_send(frame, (uint16_t)(n + 4U));
+    _etc_send(frame, (uint16_t)(width + 4U));
 }
 
 void app_ldi_etc_clear(void)
