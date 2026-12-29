@@ -22,9 +22,11 @@
 void xj_execute_cmd(const channel_t *src_ch, const uint8_t *raw, uint16_t raw_len);
 
 /**
- * @brief  渲染心跳超时维护屏：整屏清黑 + 红字居中「系统维护中」（FONT_16/FONT_ST）。
- * @note   仅由 `app_xj_proto.c` 在 `XJ_FAULT_SCREEN=1` 时的超时路径调用；无显示实例时
- *         直接返回（`dev_display_get()` 判空）。整段持 `app_scroll_render_lock()`。
+ * @brief  渲染心跳超时维护屏：整屏清黑 + 红字居中「系统维护中」（字号跟随 0xCD 运行态）。
+ * @note   字号随 0xCD 状态：01/02/03 → FONT_16/24/32；00 → FONT_SELF_ADAPT（w/h = 屏宽/屏高、
+ *         居中红字，同 'T'/'D' 自适应口径）。仅由 `app_xj_proto.c` 在 `XJ_FAULT_SCREEN=1` 时的
+ *         超时路径调用；无显示实例时直接返回（`dev_display_get()` 判空）。整段持
+ *         `app_scroll_render_lock()`。
  */
 void xj_fault_screen_show(void);
 

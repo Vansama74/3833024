@@ -32,7 +32,7 @@ bool xj_bcc_ok(const uint8_t *frame, uint16_t frame_len);
 /**
  * @brief  命令字字节 → 命令枚举（probe 白名单与 parse 共用单一真源）。
  * @param  c  命令字字节。
- * @return 对应枚举；白名单外（含 'D' 0x44）返回 XJ_PCMD_INVALID。
+ * @return 对应枚举；白名单外（'B' 0x42 / 'L' 0x4C 等）返回 XJ_PCMD_INVALID。
  */
 xj_pcmd_t xj_cmd_from_byte(uint8_t c);
 
