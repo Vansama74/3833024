@@ -65,7 +65,7 @@ virtualFolder:
                 - path: Drivers/BSP/Config/config_info.c
               folders: []
 dependenceList: []
-outDir: ..\build\Bootloader
+outDir: ../build/Bootloader
 miscInfo:
   uid: 75dac117c5f7febbcf11ce938edb0282
 targets:
@@ -95,7 +95,7 @@ targets:
           version: 5
           afterBuildTasks:
             - name: copy hex to build root
-              command: cmd /c if exist "..\build\Bootloader\Debug\Bootloader.hex" copy /y "..\build\Bootloader\Debug\Bootloader.hex" "..\build\Bootloader.hex"
+              command: sh -c 'test ! -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex || cp -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex ../build/${ProjectName}.hex' || cmd /c if exist ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex copy /y ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex ..\build\${ProjectName}.hex
           asm-compiler: {}
           beforeBuildTasks: []
           c/cpp-compiler:
@@ -180,7 +180,7 @@ targets:
           version: 5
           afterBuildTasks:
             - name: copy hex to build root
-              command: cmd /c if exist "..\build\Bootloader\Release\Bootloader.hex" copy /y "..\build\Bootloader\Release\Bootloader.hex" "..\build\Bootloader.hex"
+              command: sh -c 'test ! -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex || cp -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex ../build/${ProjectName}.hex' || cmd /c if exist ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex copy /y ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex ..\build\${ProjectName}.hex
           asm-compiler: {}
           beforeBuildTasks: []
           c/cpp-compiler:
