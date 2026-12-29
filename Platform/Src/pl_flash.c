@@ -15,6 +15,8 @@ void pl_flash_unlock(void)
 void pl_flash_lock(void)
 {
     HAL_FLASH_Lock();
+    /* 轮询编程不主动刷新 ART。整批写完后再回读，避免读到判空时缓存的旧值。 */
+    FLASH_FlushCaches();
 }
 
 void pl_flash_clear_errors(void)

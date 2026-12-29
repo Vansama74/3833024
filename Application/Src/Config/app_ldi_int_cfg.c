@@ -1,6 +1,6 @@
 /**
  * @file    app_ldi_int_cfg.c
- * @brief   LDI 配置持久化：内部 Sector 11 单库槽式追加日志
+ * @brief   LDI 配置与云南信息提示屏字号持久化：内部 Sector 11 单库槽式追加日志
  *
  * 本文件实现契约 ①②③④（见 app_ldi_int_cfg.h 文件头）。
  * 详见 doc/07_LDI与IAP配置解耦/02_decoupling_solutions.md §18
@@ -23,7 +23,7 @@
  * doc/18_注释规范.md §2 第 10 条）：v2 记录 ≤ 256B 槽宽且 crc32 偏移 4 对齐（现 196B/192）；
  * v1 记录同（现 192B/188）。 */
 
-/* ---- 内部 Sector 11 存储实例（整扇区归 LDI 配置日志独占） ---- */
+/* ---- 内部 Sector 11 存储实例（两类记录共用空槽和轮转逻辑） ---- */
 static dev_flash_int_t g_ldi_int_cfg_flash = {
     .me        = {.capacity = APP_LDI_INT_CFG_SIZE},
     .base_addr = APP_LDI_INT_CFG_ADDR,
@@ -131,37 +131,48 @@ static bool _rec_check(const app_ldi_int_cfg_record_t *rec, uint32_t *seq)
     return false;
 }
 
-/* ================================================================
- *  库内扫描（装载 / 最大序号 / 空槽定位共用）
- * ================================================================ */
+/* 与 LDI v1/v2 分开识别。槽尾仍为空白，半写记录不参与选取。 */
+#define YN_FONT_MAGIC (0x594E4946U)
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t seq;
+    uint32_t index;
+    uint32_t crc32;
+} font_record_t;
 
-/**
- * @brief 扫描内部库：取 seq 最大且合法记录所在槽号
- *
- * 512 槽（v2/v1 皆认）。seq 相等时后扫描者胜（仅 v1 记录可能出现并列，后扫描 =
- * 更大槽号 = 更晚写入，维持旧版「最后一槽即最新」语义）。
- *
- * @param best_seq  输出：最大有效 seq（无有效记录时 = 0）
- * @param best_slot 输出：最大 seq 记录槽号（无有效记录时 = 0）
- * @return true = 存在有效记录；false = 无
- */
-static bool _scan_best(uint32_t *best_seq, uint32_t *best_slot)
+static const font_record_t *_font_slot(uint32_t idx)
 {
-    uint32_t b_seq  = 0U;
-    uint32_t b_slot = 0U;
-    bool have       = false;
+    return (const font_record_t *)(const void *)_slot(idx);
+}
 
+static bool _font_check(uint32_t idx, uint32_t *seq)
+{
+    const font_record_t *rec = _font_slot(idx);
+    if (rec->magic != YN_FONT_MAGIC || rec->version != 1U || rec->index > 2U)
+        return false;
+    if (rec->crc32 != pl_crc32_calc(pl_crc_get_handle(), (const uint8_t *)rec,
+                                     offsetof(font_record_t, crc32)))
+        return false;
+    *seq = rec->seq;
+    return true;
+}
+
+/* 两类各自按 seq 选最新记录。兼容无序号的 LDI v1，同序号时后一个槽优先。 */
+static bool _scan_best(bool font, uint32_t *best_seq, uint32_t *best_slot)
+{
+    bool have = false;
+    *best_seq = 0U;
+    *best_slot = 0U;
     for (uint32_t i = 0; i < APP_LDI_INT_CFG_SLOT_COUNT; i++) {
         uint32_t seq;
-        if (_rec_check(_slot(i), &seq) && (!have || seq >= b_seq)) {
-            b_seq  = seq;
-            b_slot = i;
-            have   = true;
+        bool valid = font ? _font_check(i, &seq) : _rec_check(_slot(i), &seq);
+        if (valid && (!have || seq >= *best_seq)) {
+            *best_seq = seq;
+            *best_slot = i;
+            have = true;
         }
     }
-
-    *best_seq  = b_seq;
-    *best_slot = b_slot;
     return have;
 }
 
@@ -177,35 +188,43 @@ static bool _find_blank(uint32_t *idx)
     return false;
 }
 
-/** @brief 写一条记录到指定槽（该槽须为擦除态），返回 0 成功 */
-static int32_t _write_record(uint32_t idx, const app_ldi_int_cfg_record_t *rec)
+/* 底层可能只返回请求长度，须逐字节确认记录及其 CRC 均已写入。 */
+static bool _write_verified(uint32_t idx, const void *record, uint32_t len)
 {
-    return dev_storage_write(&g_ldi_int_cfg_flash.me, idx * APP_LDI_INT_CFG_SLOT_SIZE,
-                             (const uint8_t *)rec, sizeof(*rec));
+    int32_t ret = dev_storage_write(&g_ldi_int_cfg_flash.me, idx * APP_LDI_INT_CFG_SLOT_SIZE,
+                                    record, len);
+    return ret == (int32_t)len && memcmp(_slot(idx), record, len) == 0;
 }
 
-/**
- * @brief 写后回读校验
- *
- * dev_flash_int 的 _write 不上报单字编程结果（掉压 / 写保护只能靠回读暴露）。
- * HAL 编程结束会 flush ART 缓存，故此处读到的是 Flash 实际内容。
- *
- * @return true = 回读 CRC 合法；false = 记录不可信
- */
-static bool _verify_record(uint32_t idx)
+/* 两条保存路径持同一个保存标志并暂停任务调度，不屏蔽中断。只在写满时擦除。
+ * 备份不能指向即将擦除的 Flash。整区擦除或恢复时掉电仍可能丢失配置。 */
+static int32_t _append(bool font, const void *record, uint32_t len)
 {
-    return _rec_valid_v2(_slot(idx));
+    uint32_t idx;
+    if (!_find_blank(&idx)) {
+        static uint32_t backup[APP_LDI_INT_CFG_SLOT_SIZE / sizeof(uint32_t)];
+        uint32_t seq, other;
+        uint32_t keep = 0U;
+        if (_scan_best(!font, &seq, &other)) {
+            if (font) {
+                keep = _slot(other)->version == 1U ? sizeof(app_ldi_int_cfg_record_v1_t)
+                                                  : sizeof(app_ldi_int_cfg_record_t);
+            } else {
+                keep = sizeof(font_record_t);
+            }
+            memcpy(backup, _slot(other), keep);
+        }
+        if (dev_storage_erase(&g_ldi_int_cfg_flash.me, 0, 0) < 0)
+            return -2;
+        idx = 0U;
+        if (keep) {
+            if (!_write_verified(0U, backup, keep))
+                return -3;
+            idx = 1U;
+        }
+    }
+    return _write_verified(idx, record, len) ? 0 : -3;
 }
-
-/** @brief 擦除内部库整扇区；返回 0 成功 */
-static int32_t _erase_bank(void)
-{
-    return dev_storage_erase(&g_ldi_int_cfg_flash.me, 0, 0);
-}
-
-/* ================================================================
- *  实现
- * ================================================================ */
 
 bool app_ldi_int_cfg_load(app_flash_ldi_cfg_info_t *out)
 {
@@ -213,16 +232,16 @@ bool app_ldi_int_cfg_load(app_flash_ldi_cfg_info_t *out)
         return false;
     }
 
-    uint32_t b_seq;
-    uint32_t b_slot;
-    if (!_scan_best(&b_seq, &b_slot)) {
+    /* 扫描与复制之间不能被字号记录的满区轮转打断。 */
+    uint32_t seq, slot;
+    vTaskSuspendAll();
+    bool valid = _scan_best(false, &seq, &slot);
+    if (valid)
+        memcpy(out, &_slot(slot)->cfg, sizeof(*out));
+    else
         memset(out, 0, sizeof(*out));
-        return false;
-    }
-
-    const app_ldi_int_cfg_record_t *rec = _slot(b_slot);
-    memcpy(out, &rec->cfg, sizeof(*out));
-    return true;
+    (void)xTaskResumeAll();
+    return valid;
 }
 
 int32_t app_ldi_int_cfg_save(const app_flash_ldi_cfg_info_t *in)
@@ -241,7 +260,8 @@ int32_t app_ldi_int_cfg_save(const app_flash_ldi_cfg_info_t *in)
      * 仍保证记录可用）。 */
     uint32_t best_seq;
     uint32_t best_slot;
-    bool have = _scan_best(&best_seq, &best_slot);
+    vTaskSuspendAll();
+    bool have = _scan_best(false, &best_seq, &best_slot);
 
     memset(&s_out, 0, sizeof(s_out));
     s_out.magic   = APP_LDI_INT_CFG_MAGIC;
@@ -251,27 +271,11 @@ int32_t app_ldi_int_cfg_save(const app_flash_ldi_cfg_info_t *in)
     s_out.crc32 = pl_crc32_calc(pl_crc_get_handle(), (const uint8_t *)&s_out,
                                 (uint32_t)offsetof(app_ldi_int_cfg_record_t, crc32));
 
-    uint32_t idx = 0;
-
-    /* 正序找第一个空槽 */
-    if (!_find_blank(&idx)) {
-        /* 库写满 → 擦整扇区（128KB 擦除 = 1~2s 总线停顿，出厂低频操作）→ 写槽 0
-         * → 回读校验。擦除窗口内掉电会丢失库内全部记录（契约 ③）。 */
-        if (_erase_bank() < 0) {
-            _save_leave();
-            return -2;
-        }
-        idx = 0;
-    }
-
-    if (_write_record(idx, &s_out) < 0) {
+    int32_t result = _append(false, &s_out, sizeof(s_out));
+    (void)xTaskResumeAll();
+    if (result != 0) {
         _save_leave();
-        return -3;
-    }
-
-    if (!_verify_record(idx)) {
-        _save_leave();
-        return -3;
+        return result;
     }
 
     /* modules 第二副本（Sector1 空闲区 0x200）：主记录落库成功后同步，供 Sector 11
@@ -281,4 +285,39 @@ int32_t app_ldi_int_cfg_save(const app_flash_ldi_cfg_info_t *in)
 
     _save_leave();
     return 0;
+}
+
+bool app_yn_infor_font_cfg_load(uint8_t *out_font_idx)
+{
+    if (!out_font_idx)
+        return false;
+    uint32_t seq, slot;
+    vTaskSuspendAll();
+    bool valid = _scan_best(true, &seq, &slot);
+    if (valid)
+        *out_font_idx = (uint8_t)_font_slot(slot)->index;
+    (void)xTaskResumeAll();
+    return valid;
+}
+
+int32_t app_yn_infor_font_cfg_save(uint8_t font_idx)
+{
+    if (font_idx > 2U || !_save_enter())
+        return -1;
+
+    /* 以最近一次落盘值为准，本次运行字号可能仍是上次上电时的值。 */
+    uint32_t seq, slot;
+    int32_t result = 0;
+    vTaskSuspendAll();
+    if (!_scan_best(true, &seq, &slot) || _font_slot(slot)->index != font_idx) {
+        font_record_t rec = {
+            .magic = YN_FONT_MAGIC, .version = 1U, .seq = seq + 1U, .index = font_idx,
+        };
+        rec.crc32 = pl_crc32_calc(pl_crc_get_handle(), (const uint8_t *)&rec,
+                                  offsetof(font_record_t, crc32));
+        result = _append(true, &rec, sizeof(rec));
+    }
+    (void)xTaskResumeAll();
+    _save_leave();
+    return result;
 }
