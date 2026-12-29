@@ -995,7 +995,8 @@ RS485/RS232 按板级资源（Device 层）与通道生命周期（Application �
 - `IAP_QUEUE_DEPTH=2`，静态 SRAM 队列（不占 ucHeap）
 - 命令表 `g_iap_cmd_table[]`（`app_iap_cmd.c`）：0x00 Test / 0x01 上报 IP 配置 / 0x02 强制修改 IP（写 Flash）/ 0x03 上报固件版本·大小·CRC32·升级状态（version 由主固件启动时经 `app_board_net_cfg_fw_version_update` 从 PROGRAM_CODE 落库 Sector1 `app_info.version`，见 doc/07 §13）/ 0x04 准备升级 / 0x05 发送升级包 / 0x06 进 Recovery（写 RTC 备份寄存器标志）/ 0x07 软复位
 - **0x03 应答 version 字节序**：载荷 11 word（ReData[0]=size、[1]=crc32、[2..9]=version[32] ASCII、[10]=update_sta）；version 按**大端 word 构造**（对齐 0x01 IP 约定：`v[4i]<<24|v[4i+1]<<16|v[4i+2]<<8|v[4i+3]`），存储侧保持纯 ASCII，禁 memcpy 裸拷（否则上位机按 4 字节一组反转显示）。主固件与 Recovery `cmd.c` 同构。
-- `iap_probe_frame`：验证帧头 + 长度（≤256）+ CRC32，返回 READY/WAIT/FAKE
+- `iap_probe_frame` 校验帧头、长度（最多 256 个 word）和 CRC32。校验通过的 `0x0000B4xx` 应答按 SKIP 整帧消费，避免设备互答。Recovery 也在分派前丢弃应答。
+- 主固件通过 UDP 10011 接收 `4B01` 搜索。上位机与设备在同一广播域、IP 子网不同时，可向 `255.255.255.255` 发送搜索并在原端口接收广播应答。单播查询和同子网搜索仍单播回源。详见 `doc/08_协议模块接入规则/03_网络协议接入_UDP与TCP.md` §2.1。
 
 **0E 远程升级协议文档待完善项**（2026-08-14，协议文档与固件实现的一致性缺口，需在协议文档侧补齐）：
 

@@ -92,6 +92,8 @@ static const osThreadAttr_t udp_connect_attr = {
  * 生命周期须恒定；连接任务重入时复用同一实例（init 重新拷贝模板重置状态）。
  * 已注销/未注册的旧通知由 dispatch 侧 app_channel_get 回验丢弃（app_dispatch.c）。 */
 static udp_channel_t s_udp_ch;
+/* 与最近一次收包的 src_ip、src_port 一起记录。 */
+static bool s_udp_rx_broadcast;
 
 /* ---- 广播发送 ----
  * 优先复用常驻通道 conn（udp_task 创建后已 ip_set_option(SOF_BROADCAST) 并
@@ -113,7 +115,11 @@ static err_t _udp_broadcast_send(struct netconn *conn, const uint8_t *data, uint
     if (nb == NULL)
         return ERR_MEM;
 
-    netbuf_ref(nb, data, len);
+    err_t ref_err = netbuf_ref(nb, data, len);
+    if (ref_err != ERR_OK) {
+        netbuf_delete(nb);
+        return ref_err;
+    }
     err_t err = netconn_sendto(conn, nb, &bc_addr, port);
     netbuf_delete(nb);
     return err;
@@ -148,7 +154,11 @@ static int32_t udp_ch_send(channel_t *ch, const uint8_t *data, uint16_t len)
     if (!nb)
         return -1;
 
-    netbuf_ref(nb, data, len);
+    err_t ref_err = netbuf_ref(nb, data, len);
+    if (ref_err != ERR_OK) {
+        netbuf_delete(nb);
+        return -1;
+    }
     /* 从字节数组重建 ip_addr_t，隔离 middleware 类型 */
     struct netconn *conn = (struct netconn *)udp->conn;
     ip_addr_t addr;
@@ -156,6 +166,29 @@ static int32_t udp_ch_send(channel_t *ch, const uint8_t *data, uint16_t len)
     err_t err = netconn_sendto(conn, nb, &addr, udp->src_port);
     netbuf_delete(nb);
     return (err == ERR_OK) ? (int32_t)len : -1;
+}
+
+int32_t app_udp_send_discovery_reply(channel_t *ch, uint8_t *data, uint16_t len)
+{
+    if (ch != &s_udp_ch.me || app_channel_get(CH_ID_UDP) != ch)
+        return -1;
+    if (s_udp_ch.conn == NULL || s_udp_ch.src_port == 0U)
+        return -1;
+
+    if (!s_udp_rx_broadcast)
+        return channel_send(ch, data, len);
+
+    uint8_t lip[4], mask[4], gw[4];
+    pl_net_get_ip(lip, mask, gw);
+
+    for (uint32_t i = 0; i < 4U; i++) {
+        if ((lip[i] & mask[i]) != (s_udp_ch.src_ip[i] & mask[i])) {
+            err_t err =
+                _udp_broadcast_send((struct netconn *)s_udp_ch.conn, data, len, s_udp_ch.src_port);
+            return (err == ERR_OK) ? (int32_t)len : -1;
+        }
+    }
+    return channel_send(ch, data, len);
 }
 
 const ch_ops_t udp_ch_ops = {
@@ -254,6 +287,8 @@ void udp_connect_task(void *argument)
                 s_udp_ch.src_ip[2]    = ip4_addr3((const ip4_addr_t *)addr);
                 s_udp_ch.src_ip[3]    = ip4_addr4((const ip4_addr_t *)addr);
                 s_udp_ch.src_port     = netbuf_fromport(buf);
+                /* 以太网广播标记保存在首个 pbuf，遍历分片时仍读链首。 */
+                s_udp_rx_broadcast = buf->p != NULL && (buf->p->flags & PBUF_FLAG_LLBCAST) != 0U;
                 app_channel_dispatch(ch, (uint8_t *)data, len);
             }
         } while (netbuf_next(buf) >= 0);

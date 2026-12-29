@@ -42,6 +42,13 @@ static inline osThreadId_t app_udp_start(void)
 uint16_t app_udp_get_port(void);
 void app_udp_broadcast(const uint8_t *data, uint16_t len);
 
+/**
+ * @brief  IAP 发现应答（B401/B402）：路由/单播查询一律 channel_send 回源；仅当本帧为二层广播
+ *         且请求方 IP 与本地不同子网时，向 255.255.255.255:本次源端口 应答（同广播域跨网段）。
+ * @return 发送字节数，或负数表示失败。
+ */
+int32_t app_udp_send_discovery_reply(channel_t *ch, uint8_t *data, uint16_t len);
+
 /** @brief 因发送缓冲落在 CCMRAM（ETH DMA 不可达）而被拒发的累计次数。
  *         恒为 0 才正常；非 0 表示有协议用了任务栈数组发 UDP，调试器 Watch 直接读。
  *         判据与拒绝逻辑见 `app_udp.c` 的 `udp_payload_dma_reachable()`。 */

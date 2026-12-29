@@ -101,9 +101,10 @@ void iap_handle_task(void *argument)
  * @brief   IAP 帧探测函数
  *
  * 检测 0x5A5A5A5A 帧头 → 校验 len 合法性 (<=256) → CRC32 验证 → 返回完整帧长度
- * @retval PROBE_READY  帧就绪
- * @retval PROBE_WAIT   数据不足
- * @retval PROBE_FAKE   伪帧头，跳过 1 字节重试
+ * @retval PROTO_PROBE_READY  帧就绪，可入队处理
+ * @retval PROTO_PROBE_WAIT   数据不足
+ * @retval PROTO_PROBE_FAKE   伪帧头，跳过 1 字节重试
+ * @retval PROTO_PROBE_SKIP   合法 IAP 应答 0x0000B4xx，消费整帧不进命令队列
  */
 proto_probe_sta_t iap_probe_frame(const channel_t *ch, const ring_buffer_t *buff, uint32_t *total_len, uint8_t *cmd_num)
 {
@@ -163,5 +164,10 @@ proto_probe_sta_t iap_probe_frame(const channel_t *ch, const ring_buffer_t *buff
 
     *total_len = full_bytes;
     *cmd_num   = ptemp->cmd & 0xFF;
+
+    /* IAP 应答帧 0x0000B4xx：消费整帧，避免与同网段其它固件互答 */
+    if ((ptemp->cmd & 0xFFFFFF00U) == 0x0000B400U)
+        return PROTO_PROBE_SKIP;
+
     return PROTO_PROBE_READY;
 }

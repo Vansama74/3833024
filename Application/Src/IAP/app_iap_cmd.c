@@ -59,11 +59,14 @@ static void cmd_SendReData(channel_t *ch, uint32_t ReSeq, uint32_t ReCmd, uint32
 
     pIAP_ReTmp->data_crc[ReLen] = pl_crc32_calc(pl_crc_get_handle(), (uint8_t *)pIAP_ReTmp, sizeof(iap_frame_t) + U8_LEN(ReLen));
 
-    /* 搜索/配置类命令按请求源单播回，不再强制 255.255.255.255 广播：
-     * 广播回包在绑定具体网卡 IP 的上位机上常被丢弃，表现为「搜索 IP 无响应」。
-     * channel_send 复用收包时锁存的 src_ip/src_port 单播回请求者。 */
+    const uint16_t out_len =
+        (uint16_t)(sizeof(iap_frame_t) + U8_LEN(ReLen) + sizeof(uint32_t));
 
-    channel_send(ch, (uint8_t *)pIAP_ReTmp, sizeof(iap_frame_t) + U8_LEN(ReLen) + sizeof(uint32_t));
+    /* B401/B402：非广播入站或同子网回源单播；二层广播且异网段才 255.255.255.255:源端口 */
+    if (ReCmd == rtn_cmd01 || ReCmd == rtn_cmd02)
+        (void)app_udp_send_discovery_reply(ch, (uint8_t *)pIAP_ReTmp, out_len);
+    else
+        channel_send(ch, (uint8_t *)pIAP_ReTmp, out_len);
 }
 
 /* ---- Command handlers (0x00 ~ 0x07) ---- */
@@ -82,10 +85,14 @@ static void cmd_ReportIp_01(channel_t *ch, iap_frame_t *IAP_Data)
     app_board_net_cfg_read(&config_info);
 
     uint32_t ReData[4] = {0};
-    ReData[0]          = config_info.net_cfg.ip[0] << 24 | config_info.net_cfg.ip[1] << 16 | config_info.net_cfg.ip[2] << 8 | config_info.net_cfg.ip[3];
-    ReData[1]          = config_info.net_cfg.mask[0] << 24 | config_info.net_cfg.mask[1] << 16 | config_info.net_cfg.mask[2] << 8 | config_info.net_cfg.mask[3];
-    ReData[2]          = config_info.net_cfg.gw[0] << 24 | config_info.net_cfg.gw[1] << 16 | config_info.net_cfg.gw[2] << 8 | config_info.net_cfg.gw[3];
-    ReData[3]          = config_info.net_cfg.port;
+    /* IP/mask/gw 大端 word：每字节先 (uint32_t) 再移位，避免 uint8_t 左移 24 有符号提升溢出 */
+    ReData[0] = (uint32_t)config_info.net_cfg.ip[0] << 24 | (uint32_t)config_info.net_cfg.ip[1] << 16 |
+                (uint32_t)config_info.net_cfg.ip[2] << 8 | (uint32_t)config_info.net_cfg.ip[3];
+    ReData[1] = (uint32_t)config_info.net_cfg.mask[0] << 24 | (uint32_t)config_info.net_cfg.mask[1] << 16 |
+                (uint32_t)config_info.net_cfg.mask[2] << 8 | (uint32_t)config_info.net_cfg.mask[3];
+    ReData[2] = (uint32_t)config_info.net_cfg.gw[0] << 24 | (uint32_t)config_info.net_cfg.gw[1] << 16 |
+                (uint32_t)config_info.net_cfg.gw[2] << 8 | (uint32_t)config_info.net_cfg.gw[3];
+    ReData[3] = config_info.net_cfg.port;
 
     cmd_SendReData(ch, IAP_Data->seq, rtn_cmd01, U32_LEN(sizeof(ReData)), ReData);
 }
