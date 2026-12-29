@@ -420,7 +420,7 @@ virtualFolder:
         - path: Core/Src/crc.c
       folders: []
 dependenceList: []
-outDir: ..\build\Project_STD
+outDir: ../build/Project_STD
 miscInfo:
   uid: e3e6d7588780775da2eb8dcb95a2ad14
 targets:
@@ -511,7 +511,7 @@ targets:
           version: 5
           afterBuildTasks:
             - name: copy hex to build root
-              command: cmd /c if exist "..\build\Project_STD\Debug\Project_STD.hex" copy /y "..\build\Project_STD\Debug\Project_STD.hex" "..\build\Project_STD.hex"
+              command: sh -c 'test ! -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex || cp -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex ../build/${ProjectName}.hex' || cmd /c if exist ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex copy /y ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex ..\build\${ProjectName}.hex
           asm-compiler: {}
           beforeBuildTasks: []
           c/cpp-compiler:
@@ -550,7 +550,7 @@ targets:
           version: 1
           afterBuildTasks:
             - name: copy hex to build root
-              command: cmd /c if exist "..\build\Project_STD\Debug\Project_STD.hex" copy /y "..\build\Project_STD\Debug\Project_STD.hex" "..\build\Project_STD.hex"
+              command: sh -c 'test ! -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex || cp -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex ../build/${ProjectName}.hex' || cmd /c if exist ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex copy /y ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex ..\build\${ProjectName}.hex
           asm-compiler: {}
           beforeBuildTasks: []
           c/cpp-compiler:
