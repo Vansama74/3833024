@@ -33,15 +33,18 @@ typedef enum {
     SCROLL_DIR_DOWN  = 4, /* 从上往下 */
 } scroll_dir_t;
 
-/* 滚动槽位数（≥4：安徽 4 行够用） */
+/* 槽位：安徽 0~3 四行；云南信息提示屏 '6' 信息行滚屏用槽 0/1 */
 #define SCROLL_SLOT_MAX (4U)
+
+/** 槽内 GBK 文本上限（纯文本缓冲在 .ccmram CPU 专用，无 DMA） */
+#define SCROLL_TEXT_MAX (256U)
 
 /**
  * @brief  启动/覆盖一个滚动槽位（同一槽位新启动覆盖旧状态）。
  * @param  slot       槽位号 0..SCROLL_SLOT_MAX-1。
  * @param  x,y,w,h    行区域矩形（屏幕坐标）；越界部分自动钳位到实际屏幕。
  * @param  text       滚动文本（GBK 字节流），立即拷入槽位静态缓冲。
- * @param  text_len   文本字节数（>64 截断至 64，见 SCROLL_TEXT_MAX）。
+ * @param  text_len   文本字节数（>SCROLL_TEXT_MAX 截断，见 app_scroll.h）。
  * @param  dir        滚动方向（NONE 拒绝）。
  * @param  color      绘制颜色。
  * @param  font_size  字号（0 回退 FONT_16）。

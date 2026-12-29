@@ -3,9 +3,9 @@
  * @brief   通用动态滚动显示实现 — 专用 scroll_task + 2ms 节拍 + 逐像素裁剪
  *
  * 机制（详见 doc/01_显示系统/动态滚动显示实现记录.md）：
- *   - 每槽保存 矩形(x,y,w,h)/方向/颜色/字号/字型/步进间隔/文本（GBK ≤64B 静态拷贝，
- *     4 槽 × ~90B ≈ 372B 静态 SRAM，无 CCM 对象）；
- *   - 专用 scroll_task（首次 start 惰性创建，栈 256×4=1KB，ucHeap）基础节拍 2ms：
+ *   - 每槽保存 矩形/方向/颜色/字号/字型/步进/文本（GBK ≤SCROLL_TEXT_MAX，
+ *     文本区 4 槽 × 256B 落 .ccmram CPU 专用无 DMA；控制块留 .bss）；
+ *   - 专用 scroll_task（首次 start 惰性创建，静态栈 256×4 + TCB 落 CCMRAM）基础节拍 2ms：
  *     全槽空闲时事件标志休眠（零 CPU），有活动槽时 2ms 超时节拍；
  *   - 每槽相位累积 acc_ms，每 step_ms（≥2ms，协议最小速度粒度 speed×2）前进 1px；
  *   - 渲染 = dev_display_fill 清矩形 → 逐字形 app_render_draw_glyph_clipped
@@ -47,11 +47,10 @@
  * 创建后永不退出；静态化后不再占 ucHeap（省 1144B），CCM 占 1124B。 */
 PL_TASK_STATIC_STORAGE(scroll, 256);
 
-/* ---- 槽位文本上限（GBK 字节）----
- * 64B = 32 汉字（FONT_16/24 费显单行均够，32 汉字×24px=768px 水平满屏滚动）；
- * SRAM 预算：4 槽 × 64B + 控制块 ≈ 372B（≤500B 红线）；
- * 链接若超 SRAM 再收紧 48/32B（见 doc/06-04 记账）。 */
-#define SCROLL_TEXT_MAX (64U)
+/* ---- 槽位文本上限见 app_scroll.h SCROLL_TEXT_MAX ---- */
+
+/* 4 槽文本缓冲：先写后读，仅 CPU 访问，放 CCM 避免挤占 SRAM */
+[[gnu::section(".ccmram")]] static uint8_t s_scroll_text_bufs[SCROLL_SLOT_MAX][SCROLL_TEXT_MAX];
 
 /* 基础节拍 2ms = 协议最小速度粒度（speed×2ms）；步进间隔最小 2ms（speed=0 防御） */
 #define SCROLL_TICK_MS     (2U)
@@ -71,7 +70,6 @@ typedef struct {
     int16_t off;                /* 文本原点相对矩形原点的位移（可为负） */
     uint16_t extent_w;          /* 文本总像素宽（水平方向回绕边界） */
     uint16_t text_len;          /* 有效文本字节数 */
-    uint8_t text[SCROLL_TEXT_MAX]; /* 文本拷贝（GBK） */
 } scroll_slot_t;
 
 static scroll_slot_t s_slots[SCROLL_SLOT_MAX];
@@ -161,8 +159,9 @@ static void _advance(scroll_slot_t *s)
 }
 
 /* ---- 渲染单槽：清矩形 → 逐字形裁剪绘制（不提交帧，由 tick 统一提交） ---- */
-static void _render_slot(scroll_slot_t *s)
+static void _render_slot(uint8_t slot)
 {
+    const scroll_slot_t *s = &s_slots[slot];
     dev_display_t *d = dev_display_get();
     if (!d)
         return;
@@ -170,6 +169,7 @@ static void _render_slot(scroll_slot_t *s)
     dev_display_fill(d, s->x, s->y, s->w, s->h, COLOR_BLACK);
 
     bool horiz = (s->dir == SCROLL_DIR_LEFT || s->dir == SCROLL_DIR_RIGHT);
+    const uint8_t *tx = s_scroll_text_bufs[slot];
 
     /* 整行文本完全在矩形外 → 只清不画 */
     if (horiz) {
@@ -185,10 +185,10 @@ static void _render_slot(scroll_slot_t *s)
     while (pos < s->text_len) {
         font_enc_t enc;
         uint8_t adv;
-        if (s->text[pos] >= 0x20 && s->text[pos] <= 0x7F) {
+        if (tx[pos] >= 0x20 && tx[pos] <= 0x7F) {
             enc = FONT_ENC_ASCII;
             adv = 1;
-        } else if (pos + 1 < s->text_len && _scroll_is_gbk(s->text[pos], s->text[pos + 1])) {
+        } else if (pos + 1 < s->text_len && _scroll_is_gbk(tx[pos], tx[pos + 1])) {
             enc = FONT_ENC_GBK;
             adv = 2;
         } else {
@@ -208,7 +208,7 @@ static void _render_slot(scroll_slot_t *s)
                 break; /* 后续字形均在右缘之外 → 提前结束 */
             app_render_draw_glyph_clipped((int16_t)s->x + (int16_t)gx, (int16_t)s->y,
                                           s->x, s->y, s->w, s->h,
-                                          s->font_size, s->font_type, enc, &s->text[pos],
+                                          s->font_size, s->font_type, enc, &tx[pos],
                                           s->color);
         } else {
             /* 竖直滚动：整行文本同享 y 位移，沿 x 方向排布 */
@@ -217,7 +217,7 @@ static void _render_slot(scroll_slot_t *s)
             app_render_draw_glyph_clipped((int16_t)s->x + (int16_t)cur,
                                           (int16_t)s->y + s->off,
                                           s->x, s->y, s->w, s->h,
-                                          s->font_size, s->font_type, enc, &s->text[pos],
+                                          s->font_size, s->font_type, enc, &tx[pos],
                                           s->color);
         }
         pos += adv;
@@ -262,7 +262,7 @@ static void _scroll_tick(void)
             continue;
         s->acc_ms -= s->step_ms; /* step_ms ≥ 2 = 单节拍，单步推进 */
         _advance(s);
-        _render_slot(s);
+        _render_slot(i);
         rendered = true;
 
         /* 并集包围盒（相邻合并不必精细；槽矩形已在 start 钳位到屏内） */
@@ -412,7 +412,7 @@ bool app_scroll_start(uint8_t slot,
     s->acc_ms    = 0;
     s->extent_w  = extent_w;
     s->text_len  = n;
-    memcpy(s->text, text, n);
+    memcpy(s_scroll_text_bufs[slot], text, n);
     /* 初始位移：文本从可见区外进入（LEFT 从右缘、RIGHT 从左缘、UP 从下缘、DOWN 从上缘） */
     switch (dir) {
         case SCROLL_DIR_LEFT:
