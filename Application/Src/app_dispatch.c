@@ -535,26 +535,21 @@ void frame_dispatch_task(void *argument)
                         break; /* 等待更多数据到达 */
                     } else if (any_fake || any_overrun) {
                         s_wait_active[wait_slot] = false; /* 有字节被消费，重置预算 */
-                        /* 垃圾洪泛加速重同步：所有协议都判
-                         * FAKE 时逐字节 skip（1B/轮）会把 CPU 打满——风暴实测
-                         * 2000 帧/s × 512B 垃圾 ≈ 百万次探测/秒，饿死 tcpip
-                         * （ping/TCP 全超时）。各协议帧头首字节均为 0xFF，
-                         * 直接跳到下一个 0xFF 安全且快得多。 */
-                        /* 逐字节 peek（无栈缓冲）：通道任务栈仅 1KB，
-                         * 64B 局部数组有溢出风险（HardFault→IWDG 复位）。 */
-                        uint16_t pn = (avail > 64U) ? 64U : (uint16_t)avail;
-                        uint16_t k  = 0U;
+                        /* 当前首字节已被所有 probe 拒绝。从下一字节起找候选帧头，
+                         * 保留坏帧后紧跟的帧（含只收到 '{' 的半帧）。帧头见 doc/05 §3.3。
+                         * 每轮最多跳过 64B 噪声，避免逐字节重跑所有 probe 拖慢 tcpip。 */
+                        const uint16_t pn = (avail > 64U) ? 64U : avail;
+                        uint16_t k = 1U;
                         while (k < pn) {
                             uint8_t b = 0U;
-                            if (!rb_peekc(rb, k, &b, nullptr)) {
-                                break;
-                            }
-                            if (b == 0xFFU) {
+                            if (!rb_peekc(rb, k, &b, nullptr) ||
+                                b == 0xFFU || b == 0x7BU || b == 0x5AU ||
+                                b == 0x0AU || b == 0x54U || b == 0xAAU) {
                                 break;
                             }
                             k++;
                         }
-                        avail -= rb_skip(rb, (k > 0U) ? k : 1U, nullptr);
+                        avail -= rb_skip(rb, k, nullptr);
                     } else {
                         break; /* 无协议绑定或探测函数全空，防死循环 */
                     }
