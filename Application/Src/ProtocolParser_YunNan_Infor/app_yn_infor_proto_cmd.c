@@ -19,7 +19,7 @@
 #include "stm32f4xx_hal.h"
 #include "text_cvt.h"
 
-static font_size_t s_size = FONT_24;
+static font_size_t s_size = FONT_16;
 static const display_color_t s_colors[] = {COLOR_RED, COLOR_GREEN, COLOR_YELLOW};
 
 /* 只在协议初始化时装载。'E' 保存的值等下次启动才生效。 */
@@ -28,7 +28,7 @@ bool yn_infor_font_cfg_load(void)
     static const font_size_t sizes[] = {FONT_16, FONT_24, FONT_32};
     uint8_t idx;
     bool valid = app_yn_infor_font_cfg_load(&idx) && idx < 3U;
-    s_size = valid ? sizes[idx] : FONT_24;
+    s_size = valid ? sizes[idx] : FONT_16;
     return valid;
 }
 
