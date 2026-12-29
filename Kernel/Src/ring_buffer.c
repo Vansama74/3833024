@@ -65,9 +65,10 @@ bool rb_full(const ring_buffer_t *rb, void *mutex)
 uint16_t rb_avail(const ring_buffer_t *rb, void *mutex)
 {
     if (mutex) osMutexAcquire(mutex, osWaitForever);
-    /* C 整数提升陷阱：uint16_t 相减前先提升为有符号 int，负数 % 正数 = 负数，
-     * 再转回 uint16_t 时不取模而是回绕成超大值。用 uint32_t 强制无符号运算。 */
-    uint16_t r = (uint16_t)(((uint32_t)rb->write_index - (uint32_t)rb->read_index) % rb->size);
+    /* 768/1536 等容量不能整除 2^32。跨尾时按实际容量分段计数，避免无符号下溢。 */
+    const uint16_t wr = rb->write_index;
+    const uint16_t rd = rb->read_index;
+    uint16_t r = (uint16_t)(wr >= rd ? wr - rd : rb->size - rd + wr);
     if (mutex) osMutexRelease(mutex);
     return r;
 }
