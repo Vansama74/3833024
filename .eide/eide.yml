@@ -201,7 +201,7 @@ virtualFolder:
                     - path: Middlewares/Third_Party/LwIP/src/netif/ppp/vj.c
                   folders: []
 dependenceList: []
-outDir: ..\build\Recovery
+outDir: ../build/Recovery
 miscInfo:
   uid: 510ec07e60a3ebd3f10047946db50aec
 targets:
@@ -240,7 +240,7 @@ targets:
           version: 5
           afterBuildTasks:
             - name: copy hex to build root
-              command: cmd /c if exist "..\build\Recovery\Debug\Recovery.hex" copy /y "..\build\Recovery\Debug\Recovery.hex" "..\build\Recovery.hex"
+              command: sh -c 'test ! -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex || cp -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex ../build/${ProjectName}.hex' || cmd /c if exist ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex copy /y ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex ..\build\${ProjectName}.hex
           asm-compiler: {}
           beforeBuildTasks: []
           c/cpp-compiler:
@@ -330,7 +330,7 @@ targets:
           version: 5
           afterBuildTasks:
             - name: copy hex to build root
-              command: cmd /c if exist "..\build\Recovery\Release\Recovery.hex" copy /y "..\build\Recovery\Release\Recovery.hex" "..\build\Recovery.hex"
+              command: sh -c 'test ! -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex || cp -f ../build/${ProjectName}/${ConfigName}/${ProjectName}.hex ../build/${ProjectName}.hex' || cmd /c if exist ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex copy /y ..\build\${ProjectName}\${ConfigName}\${ProjectName}.hex ..\build\${ProjectName}.hex
           asm-compiler: {}
           beforeBuildTasks: []
           c/cpp-compiler:
