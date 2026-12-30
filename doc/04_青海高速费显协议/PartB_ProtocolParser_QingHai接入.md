@@ -8,7 +8,7 @@
 **协议原文**：`doc/04_青海高速费显协议/治超站费显通信协议V1.0.txt`
 （上一版 `青海协议修改20191006.txt/.doc` 仅作历史留档，**不再是实现依据**）
 **协议层内部架构**：Parse/Execute + Tagged Union
-**构建开关**：`.eide/eide.yml` 的 `Debug` 已取消排除本目录（`Base` 仍作基线模板排除）
+**构建开关**。唯一的 `Debug` 目标默认编入云南信息，排除青海。启用青海时排除 `ProtocolParser_YunNan_Infor`，取消排除 `ProtocolParser_QingHai`，其他 `{` 帧族目录保持排除。
 
 ---
 

@@ -208,9 +208,9 @@ RS232 槽（USART3）既有协议首字节：`0x0A`（四川 ETC）/ `0x5A`（�
 | ① | `avail == 0` | FAKE |
 | ② | `byte[0] != 0xFF` | FAKE（首字节快拒） |
 | ③ | `avail < 2` | WAIT |
-| ④ | `byte[1] != 0xE0` | **FAKE**（机器地址不符；交外层按 1 字节重同步，**不消费整帧**） |
+| ④ | `byte[1] != 0xE0` | **FAKE**。地址不符，本探测器不消费数据。分发器继续尝试其他协议，全部拒绝时寻找下一候选帧头，单次最多跳过 64 字节。 |
 | ⑤ | `avail < 20` | WAIT（定长帧：帧长与命令无关，等齐再判） |
-| ⑥ | `byte[2] ∉ {0x90,0x0A,0x0B}` **且** `byte[15..18] == 00 00 00 00` | **SKIP**（文档 0x10/0x40/0x80 等：结构合法、非本模块 → 整帧消费，避免 20 轮逐字节重同步噪声） |
+| ⑥ | `byte[2] ∉ {0x90,0x0A,0x0B}` **且** `byte[15..18] == 00 00 00 00` | **SKIP**。结束码特征匹配，但命令不属于本模块（如 `0x10`、`0x40`、`0x80`）。分发器跳过整帧 20 字节。 |
 | ⑦ | `byte[2] ∉ {…}` **且** 正签名不成立 | **FAKE**（见 §5 ④；防误吞同槽治超长帧） |
 | ⑧ | `byte[3] > 0x01`（本模块命令但 DATA0 越界） | **SKIP**（SC_OL 命令集与 `0x90/0x0A/0x0B` 无交集 → 该分支无误吞风险） |
 | ⑨ | 其余 | **READY**，`*total_len = 20` |
@@ -273,7 +273,7 @@ RS232 槽（USART3）既有协议首字节：`0x0A`（四川 ETC）/ `0x5A`（�
 | **Q6** | 缅甸配方保留哪些协议？ | 保留 IAP，业务协议只选缅甸。旧目标曾继承其他协议，当前 GUI 配方见 §9。 |
 | **Q7** | 是否需要**报警灯控制**（`0x80` bit2 黄闪）与**亮度**（`0x40`）？ | 本次按用户需求**只做三个车道灯**；文档的 `0x80`/`0x40`/`0x10` 目前整帧 SKIP（不动作）。2026-WS002 变更通知明确要求「增加报警灯的外围控制命令」→ 很可能是后续需求 |
 | **Q8** | **EIDE 显示模组口径**：`targets.Myanmar` 是否要编显示驱动？ | ✅ **2026-09-24 用户裁决（第三阶段）：不带显示驱动** —— 〔当时〕`targets.Myanmar.excludeList` 排除 `Device/Display/` 下**全部** `dev_display_*.c`（含当时编入的 `dev_display_1_969.c` 与全部备用模组 p20/1_263/1_260/22_1703/22_1665/1_577）；基类 `dev_display.c` **保留**（注册表 / 守卫 / 通用像素 API 宿主）。**代价与防护**：无显示时全部渲染路径必须能安全跳过 —— 本阶段补齐运行时 NULL 守卫，见 **§10**。实测（等价口径 `CONFIG=EIDEMyanmarNoDisp`）：`.ccmram **16084B**`（余 49452B）、链接通过、`Device/Display/` 下只编 `dev_display.c`（`nm` 无任何模组驱动符号）。**〔2026-10-13：该 target 已删除，同义口径 = 点选时不取消排除任何显示驱动，见 `doc/构建开关总表.md` §7.2 第 5 条〕** |
-| **Q9** | **EIDE `defineList` 仍沿用 Debug 的 `PROTO_CHONGQING`**（⇒ 该目标默认网络配置走 CQ 口径 IP 192.168.1.5 / TCP 9528 / udp_port 20103），但**目标内不编 CQ 协议**（CQ 目录在排除表内）。缅甸是否需要自己的网络默认口径？ | ✅ **2026-09-24 用户裁决（第三阶段）：去掉 `PROTO_CHONGQING`** —— 〔当时〕`targets.Myanmar.cppPreprocessAttrs.defineList` 为 `USE_HAL_DRIVER` / `STM32F407xx`（= Debug 去掉该宏），网络默认回落 **dev 口径**（192.168.114.200 / 网关 .1 / TCP 9528 / CQ 业务口固定 20103）；缅甸不用网络，此改动只影响默认 IP 文本与端口绑定对象。**〔2026-10-13：该 target 已删除；Base/Debug 基线本身就不定义 `PROTO_CHONGQING`，点选缅甸固件时保持基线 defineList 即同义〕** |
+| **Q9** | **EIDE `defineList` 仍沿用 Debug 的 `PROTO_CHONGQING`**（⇒ 该目标默认网络配置走 CQ 口径 IP 192.168.1.5 / TCP 9528 / udp_port 20103），但**目标内不编 CQ 协议**（CQ 目录在排除表内）。缅甸是否需要自己的网络默认口径？ | ✅ **2026-09-24 用户裁决（第三阶段）：去掉 `PROTO_CHONGQING`** —— 〔当时〕`targets.Myanmar.cppPreprocessAttrs.defineList` 为 `USE_HAL_DRIVER` / `STM32F407xx`（= Debug 去掉该宏），网络默认回落 **dev 口径**（192.168.114.200 / 网关 .1 / TCP 9528 / CQ 业务口固定 20103）；缅甸不用网络，此改动只影响默认 IP 文本与端口绑定对象。**〔2026-10-13：该 target 已删除；当前 `Debug` 默认不定义 `PROTO_CHONGQING`，点选缅甸固件时保持基线 defineList 即同义〕** |
 
 ---
 
@@ -290,8 +290,8 @@ RS232 槽（USART3）既有协议首字节：`0x0A`（四川 ETC）/ `0x5A`（�
 | 项 | 内容 |
 |---|---|
 | `files` | 虚拟文件夹 `Application > protocol > ProtocolParser_Myanmar`，收录 `app_mm_proto.c` / `app_mm_proto_cmd.c`（**EIDE 的文件树只收 `.c`**；`.h` 走 incList）。**本阶段一字未动**。另：`Application` 虚拟文件夹收录 `app_factory_test.c` **与** `app_factory_test_mm.c`（2026-09-28 新增，二选一由排除表决定，见下一行） |
-| **出厂测试二选一（2026-09-28 新增）** | 〔当时〕`targets.Debug` 与 `targets.Myanmar` 的 `excludeList` 均含 `<virtual_root>/Application/app_factory_test.c` ⇒ 两目标**恰好编入缅甸版** `app_factory_test_mm.c`（标准版被排除）。**现状（2026-10-13）**：Base/Debug 基线反过来 = 编标准版、排缅甸版；要缅甸版在 GUI 把两处勾选互换（`doc/构建开关总表.md` §7.2 第 5 条）；互斥机制不变（见 §13.3） |
-| `targets.Debug` | 〔**历史口径（2026-09-28 用户裁决当时）；已于 2026-10-13 作废**〕**编入缅甸模块**（不在其 `excludeList` 内）、**排除 `ldi` + 四川 ETC/MTC/治超**；显示模组为 `dev_display_1_969.c`。**编入 = IAP(2) + 缅甸(2) + `dev_display_1_969.c`（193 源文件**，实测 = EIDE 自己写的 `build/Debug/builder.params` `sourceList` 193 条，见 §9.2）。**更早历史口径（阶段三基线，2026-09-24 修复轮一度恢复）= 排缅甸、编 IAP + LDI + 四川三（206 源文件）**。**现状 = Base/Debug 基线（190 个 .c，排缅甸/排 LDI/排四川三、编标准厂测）**，见顶部「现状」条 |
+| **出厂测试二选一（2026-09-28 新增）** | 〔当时〕`targets.Debug` 与 `targets.Myanmar` 的 `excludeList` 均含 `<virtual_root>/Application/app_factory_test.c` ⇒ 两目标**恰好编入缅甸版** `app_factory_test_mm.c`（标准版被排除）。**当时调整（2026-10-13）**：双目标基线反过来 = 编标准版、排缅甸版；要缅甸版在 GUI 把两处勾选互换（`doc/构建开关总表.md` §7.2 第 5 条）；互斥机制不变（见 §13.3） |
+| `targets.Debug` | 〔**历史口径（2026-09-28 用户裁决当时）；已于 2026-10-13 作废**〕**编入缅甸模块**（不在其 `excludeList` 内）、**排除 `ldi` + 四川 ETC/MTC/治超**；显示模组为 `dev_display_1_969.c`。**编入 = IAP(2) + 缅甸(2) + `dev_display_1_969.c`（193 源文件**，实测 = EIDE 自己写的 `build/Debug/builder.params` `sourceList` 193 条，见 §9.2）。**更早历史口径（阶段三基线，2026-09-24 修复轮一度恢复）= 排缅甸、编 IAP + LDI + 四川三（206 源文件）**。2026-10-13 的双目标基线为 190 个 .c，现行选编见 §9 |
 | `targets.Myanmar` | 〔**该 target 已于 2026-10-13 整块删除**；下表为删除前的阶段三口径，仅作历史〕以 Debug 为模板：① 不排除缅甸模块；② `incList` 增 `Application/Inc/ProtocolParser_Myanmar`；③ **不带显示驱动**——`excludeList` 排除 `Device/Display/` 下全部 `dev_display_*.c`（新增一行 `dev_display_1_969.c`，其余 6 个阶段二已在表内）；④ **`defineList` 去掉 `PROTO_CHONGQING`**（同义口径现由点选表达：`doc/构建开关总表.md` §7.2 第 5 条） |
 | 排除表 | 〔历史〕`targets.Myanmar.excludeList` = **阶段三基线 Debug 排除集**（历史口径）− {缅甸} + {`dev_display_1_969.c`}（**`targets.Myanmar` 自身未随 2026-09-28 的 Debug 口径变化**）；**协议排除项一条未加**（Q6 裁决：保留 LDI / 四川 ETC/MTC/治超） |
 | defineList | `USE_HAL_DRIVER` / `STM32F407xx`（**无 `STD_ALL_PROTO`、无 `PROTO_CHONGQING`**）：编入的 `{` 帧族只剩四川 MTC 一个 ⇒ `g_brace_proto_guard` 不冲突 |
@@ -376,7 +376,7 @@ fatal error: app_mm_proto.h: No such file or directory`（两个缅甸文件都�
 源文件清单**，**当时 193 条**）**逐条对拍一致**：
 
 - **Debug 编入（〔当时〕口径，推导 = 实测，193 源文件）**〔**2026-09-28~2026-10-13 期间口径，现已作废**：
-  现行 Base/Debug = 基线（190 个 .c，编 IAP(2) + 标准厂测 + `dev_display.c`，排缅甸/LDI/四川三及各协议）〕：
+  2026-10-13 的基线改为 190 个 .c，已停用〕：
   平台 + Kernel + Core + HAL + LwIP/FreeRTOS/RTT +
   cJSON + **IAP(2) + 缅甸(2)** + `dev_display_1_969.c`；
   **排除**：山东 / 青海 / 贵州常规 / 贵州治超 / 云南常规 / 云南治超 / 重庆 / 安徽 / AH / RLS
@@ -618,11 +618,8 @@ DryNode 在硬件初始化时先关断三路，再注册设备并点亮红灯。
   线宽 `max(2, h/24)`：192×96 → 4px、32×32 → 2px）→ `dev_display_commit_frame()`；
   颜色固定 `COLOR_RED`；几何全部取自 `dev_display_get()` 的 `screen_rows`（宽）/`screen_cols`（高）
   —— **无硬编码分辨率**（宿主脚本断言函数体内不出现 16/32/64/96/128/160/192/224 等数值）。
-- **作用域（单槽首个注册生效）**：本模块在 Makefile 收录序上位于山东（`app_sd_proto_default.c`）与
-  贵州治超（`app_gz_ol_proto_default.c`）之后 ⇒ **`PROTO=ALL` 开发构建仍由山东先占槽、画面不变**；
-  只有「无其它默认画面注册者」的构建（**〔2026-10-13 现态〕点选补上任一显示驱动的构建**
-  〔历史：2026-09-29 当时 = `EIDE Debug`（山东/贵州治超均在排除表内）、`EIDE targets.Myanmar`
-  （同上，且无显示驱动 ⇒ 不注册）〕）由本回调生效。
+- **生效范围**。`app_default_display_register()` 只接受首个有效回调。标准缅甸配方不带显示模组，不注册画面，DryNode 仍在硬件初始化时点亮红灯。
+- 调试屏上红叉时，额外选编一个显示驱动。若还有其他模块注册默认画面，需核对该次 ELF 的初始化顺序和运行时的注册条件。不能从 EIDE 文件树顺序推断哪个回调生效。
 - **无显示纪律**：回调内 `if (d == nullptr) return;` 纵深防御；不新增任何编译期开关；
   新调用点已进 `.analysis/myanmar/check_display_guards.py` 的硬断言表（16/16）与调用点扫描（当时 99/99；**2026-09-29 瘦身轮后 = 95/95**，差值 = 随 RTT 诊断删除的 `dev_display_get()` 调用点）。
 - **开机时序提醒**：`app_splash_display()`（FW/MD 版本，5s）仍在**默认画面之前**；

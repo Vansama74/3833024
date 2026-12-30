@@ -63,19 +63,16 @@
 ## 5. 帧头冲突纪律
 
 - 云南 ASCII 命令集 `'1'~'9','A','B'` 中 **`'1'~'5'` 落入青海 probe 命令集**
-  （**2026-11-17 起青海 V1.0 白名单收缩为 `'1'~'5'` + `0x3A`/`0x3B`/`0x3C`，云南 `'6'~'9'`/`'A'`/`'B'` 已不再被青海认领**）（同 `{` 帧族、len 字段同构）：全协议构建下青海 probe 先注册（源码收录序 qh 在前）先认领，云南 probe 仅承接青海 FAKE 的帧（与贵州处境一致）。
-- **量产 EIDE 目录排除纪律**：云南与青海/山东/贵州/四川MTC 互斥。〔**2026-10-13 现状**：Base/Debug 基线**排除全部 13 个协议目录**；启用云南 = 在 GUI 取消排除本目录、并确保其余 `{` 帧族仍排除（`doc/构建开关总表.md` §7.2）〕**与同地区的「云南治超」`app_yn_ol_proto`（doc/15）也必须二选一**：两者同 `{` 帧族、命令字大面积重叠（`'1'`~`'5'`/`'8'`/`'A'`），且 `0x42` 同字节歧义（本协议 = `'B'` 费额语音 / 云南治超 = 第一行清除）。
-- **编译期互斥守卫**：云南主文件携带 `g_brace_proto_guard`（`#ifndef STD_ALL_PROTO` 包裹、`__attribute__((used))`）——EIDE 量产构建多个 `{` 帧族编入即链接报 `multiple definition`，无法绕过；Makefile 全协议开发构建经 `-DSTD_ALL_PROTO` 豁免共存（probe 注册序纪律约束）。**「云南常规 × 云南治超」这一对已用 `arm-none-eabi-ld -r` 双编实测报 `multiple definition of 'g_brace_proto_guard'`**（加 `-DSTD_ALL_PROTO` 复编后退出码 0），守卫对该对确实生效（复跑 `bash .analysis/yn_ol/guard_test.sh`；见 doc/15 §4/§8 裁决 7）。
+  （青海 V1.0 仅识别 `'1'`～`'5'` 和 `0x3A`～`0x3C`）。帧格式相同而命令含义可能不同，不能依赖探测顺序区分。
+- **EIDE 选编**。唯一的 `Debug` 目标默认编入云南信息。改用云南常规时，排除 `ProtocolParser_YunNan_Infor`，取消排除 `ProtocolParser_YunNan`，其他 `{` 帧族目录保持排除。云南常规与云南治超的 `0x42` 分别表示费额语音和第一行清除，两者也互斥。
+- **链接检查**。保留 `g_brace_proto_guard`，不定义 `STD_ALL_PROTO`。若出现 `multiple definition`，检查是否同时编入多个 `{` 帧族，见 `doc/05` §6。
 - 0x01/0x02 二进制命令字不属于青海/山东/四川MTC 的 ASCII 命令集，各 probe 首命令字快拒 → 云南 probe 可无冲突认领。
 
 ## 6. 构建口径
 
-- **Makefile PROTO=ALL（dev）**：编入（`SRC_APPLICATION` 收录序在贵州之后、`app_uart_baud.c` 之前，probe 注册序为 `{` 帧族末位）。
-- **Makefile PROTO=CQ**：**仍编入**——现有纪律 PROTO=CQ 仅剔除 LDI 目录并追加 `-DPROTO_CHONGQING`，`{` 帧族（青海/山东/贵州/四川MTC）均保留 + `-DSTD_ALL_PROTO` 豁免，云南同属 `{` 帧族随同编入（不改「排除 LDI ↔ PROTO_CHONGQING」不变量）。
-- **EIDE Debug（PROTO_CHONGQING 量产口径）**〔**2026-08-24 当时口径**；2026-10-13 target 重组后 Base/Debug = 基线、
-  排除全部 13 个协议目录（含云南与四川MTC）——启用云南 = 取消排除本目录 + 确保其余 `{` 帧族排除，见 §7.2〕：云南**排除**（excludeList 加 `Application/protocol/ProtocolParser_YunNan`）——当时 Debug 已启用四川MTC（`{` 帧族守卫生效），云南若编入即 `multiple definition`。Inc 目录已入 incList（供后续云南量产口径直接点选）。
-- **EIDE Release**：〔历史〕已知错配未修、本次未动；**该 target 已于 2026-10-13 按用户裁决整块删除**（现行 target 只剩 `Base` / `Debug`）。
-- 无新增编译开关 → `doc/构建开关总表.md` 不动。
+按 §5 在 `Debug` 中切换协议，执行 `EIDE: Reload Project` 并重建，核对 `Project_STD.objlist` 中的云南常规对象。头文件路径已收录，无需新增宏。
+
+**历史记录**。2026-08-24 的 Debug 选择四川 MTC，排除云南常规。旧全协议和重庆开发配置曾通过 `STD_ALL_PROTO` 豁免互斥守卫。旧构建入口及 Release 目标已移除。
 
 ## 7. as-built 状态
 

@@ -9,8 +9,7 @@
 ## 1. 目的
 
 本栏目回答「**我要给这台费显接一个新协议，从哪开始、每一步改什么、怎么验证**」。
-所有内容均以本仓库现有代码为事实依据（范例：青海 / 四川 ETC / 四川 MTC / 四川治超 / 山东 / 贵州 / RLS / IAP / LDI），
-不是通用嵌入式理论。文档中的宏名、API 签名、行号均为写实引用。
+文档以仓库中的协议实现为例。按函数和宏定位代码入口，具体地址以当前配方的 ELF 为准。
 
 ## 2. 适用读者
 
@@ -33,8 +32,8 @@
 2. **注册五步**：网络协议先按每个实际使用的 `CH_ID_*` 提供独立 `RB_PROVIDE_WEAK` 槽，再调用 `app_proto_register_channel` 完成取槽、注册和绑定，最后 `app_proto_set_frame_queue`，并用 `sw_app_initcall` 建任务。串口协议可按 `app_proto_acquire_buf` + `app_proto_register` + `app_proto_bind_channel` 分步注册。
 3. **probe 是纯函数**：只 `rb_peek`，无副作用；`avail==0` 必须返回 `PROTO_PROBE_FAKE`；首字节不匹配立即 FAKE（快拒）。
 4. **仅 READY/SKIP 写 `*total_len`**；长度必须有上下界、尾字节必须校验。
-5. **链式聚合**：同一逻辑通道的 RB 上 WAIT/FAKE 继续试下一协议；一轮无一消费时按头部指纹等待，超时后向下一候选帧头重同步（`app_dispatch.c:328-389`）。
-6. **帧队列静态分配**（`StaticQueue_t`），深度惯例 2~4；payload 上限必须 ≤ 对应 RB 容量，并在 payload 宏处留一行契约注释（含越限后果；业务代码不用编译期断言，见 `doc/18_注释规范.md` §2）。
+5. **链式聚合**。WAIT 和 FAKE 都会继续尝试下一协议。一轮无消费且出现 WAIT 时按头部指纹等待，默认超过 1000 ms 跳 1 字节。全部拒绝时寻找下一候选帧头，每次最多跳 64 字节。
+6. **帧队列静态分配**（`StaticQueue_t`），深度惯例 2~4；最大整帧必须能放进对应 RB 的可用空间（容量减 1），并在 payload 宏处留一行契约注释（含越限后果；业务代码不用编译期断言，见 `doc/18_注释规范.md` §2）。
 7. **一个逻辑通道一个 RB**：RS485、RS232 各有独立 768B 槽；TCP Server/Client、UDP 各实例和 MQTT 按通道提供独立槽，网络协议不得依赖共享 RJ45 槽。
 8. **`CH_ID_RS232_1`（USART6）语音 TX 专用，禁止任何协议 bind**。
 9. **内存纪律**：静态队列不占 ucHeap；任务栈按实际调用链和目标配置核算，新增静态内存必须同步 `doc/06-04` 占用账。
@@ -55,7 +54,7 @@
 
 | 事实 | 位置 |
 |---|---|
-| 调度框架全部类型与 API | `Application/Inc/app_dispatch.h`（RB 尺寸 :37-39；通道 ID :47-55；probe 状态 :65-70；注册 API :118-124） |
-| 链式探测聚合引擎 | `Application/Src/app_dispatch.c`（`frame_dispatch_task` :226；聚合决策 :328-336；`app_channel_dispatch` :376） |
-| RB 宏与结构 | `Kernel/Inc/ring_buffer.h`（`RB_PROVIDE_WEAK` :40；`rb_init` :58） |
-| 模块模板权威 | `doc/05_协议模块多协议兼容优化/01_architecture.md §5`（:168） |
+| 调度框架类型与 API | `Application/Inc/app_dispatch.h` 中的 `channel_id_t`、`frame_msg_t`、`app_proto_register_channel` |
+| 分发与探测 | `Application/Src/app_dispatch.c` 中的 `app_channel_dispatch_packet`、`frame_dispatch_task`、`dispatch_one` 及 `_wait_budget_poll` |
+| RB 宏与结构 | `Kernel/Inc/ring_buffer.h` 中的 `RB_PROVIDE_WEAK` 和 `rb_init` |
+| 模块模板 | [多协议架构 §5](../05_协议模块多协议兼容优化/01_architecture.md) |

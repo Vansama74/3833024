@@ -85,7 +85,7 @@ Application/Inc/ProtocolParser_ChongQing/
 
 ### B.2.1 构建编入
 
-重庆量产只用 EIDE。在当前目标取消排除 `ProtocolParser_ChongQing`，在 `defineList` 加入 `PROTO_CHONGQING`，并在 `excludeList` 排除 `<virtual_root>/Application/protocol/ldi`（见[构建开关总表](../构建开关总表.md) §7.2 第 2、7 条）。只编入重庆模块不会启用量产默认 IP 和 UDP 端口策略。
+重庆量产使用 EIDE 的 `Debug` 目标。排除默认的 `ProtocolParser_YunNan_Infor`，取消排除 `ProtocolParser_ChongQing`，保持 `ldi` 和其他业务协议排除，在 `defineList` 加入 `PROTO_CHONGQING`。保留 IAP 和标准厂测，见[构建开关总表](../构建开关总表.md) §7.2。只编入重庆模块不会启用量产默认 IP 和 UDP 端口策略。
 
 **历史记录（旧构建方式已停用）**
 
@@ -344,8 +344,8 @@ parse 拒绝（与裸机行为一致，不兼容字符串）。
 
 | 构建 | setip 后重启生效语义 | 验证方法 |
 |------|---------------------|----------|
-| dev 共存（〔历史〕`make` 默认 = LDI 编入；**2026-10-13 起 Base/Debug 基线为「LDI 排除」态，需在 GUI 取消排除 `ldi` 后方为该口径**） | **IP 生效**：`app_net_boot_apply` 读 Sector1 net_cfg（magic+CRC 有效、IP 非 0、port 1~65535）→ `pl_net_set_ip` + `app_tcp_server_set_port`（`ldi_ctx_init` 分支 1 只负责装载 cfg 与 W25 自愈，2026-08-21 起不再应用 netif；其分支判定中 `update_sta==updated` 不参与——升级中间态记录同样采纳 Sector1.net_cfg，防 W25 陈旧镜像回写覆盖 setip 刚写入的 net_cfg）；**端口均不生效**——setip 端口写 Sector1 `udp_port` 但 dev 构建 CQ 业务口固定 20103（`_udp_cq_read_port` `#else` 分支，防历史污染回归，勿改）；**TCP 口（port）不被 setip 改动**（保留现值），LDI 12H/1DH 仍报 TCP 口 | 改 IP 后重启，用新 IP 向 **20103** 发 text1 验证；端口修改须在 PROTO_CHONGQING 构建验证 |
-| CQ 量产（〔历史〕`make PROTO=CQ`；**EIDE 侧 = 取消排除 `ProtocolParser_ChongQing` + `defineList` 加 `PROTO_CHONGQING`**（`doc/构建开关总表.md` §7.2 第 2/7 条），LDI 剔除） | **IP + UDP 端口均生效**：重启后 `app_net_boot_apply` 读 Sector1 → `pl_net_set_ip` + `app_tcp_server_set_port(net_cfg.port)`（**TCP 口两口径统一应用，2026-08-24 修订**——TCP Server 通道仍启动、绑定 net_cfg.port；CQ setip 只写 udp_port、port 保留现值，故 TCP 口不受 setip 影响）；`udp_cq_task` 每轮重建前 `_udp_cq_read_port` 读 Sector1 net_cfg.udp_port（有效 1~65535 即用，无效回退 20103） | 改 IP+端口后重启，用新 IP 向新端口发 text1 / 12B 搜索帧验证；搜索应答 port 字段报 `app_udp_cq_get_port()` |
+| 历史开发配置（重庆与 LDI 同编，未定义 `PROTO_CHONGQING`） | **IP 生效**：`app_net_boot_apply` 读 Sector1 net_cfg（magic+CRC 有效、IP 非 0、port 1~65535）→ `pl_net_set_ip` + `app_tcp_server_set_port`（`ldi_ctx_init` 分支 1 只负责装载 cfg 与 W25 自愈，2026-08-21 起不再应用 netif；其分支判定中 `update_sta==updated` 不参与——升级中间态记录同样采纳 Sector1.net_cfg，防 W25 陈旧镜像回写覆盖 setip 刚写入的 net_cfg）；**端口均不生效**——setip 端口写 Sector1 `udp_port` 但 dev 构建 CQ 业务口固定 20103（`_udp_cq_read_port` `#else` 分支，防历史污染回归，勿改）；**TCP 口（port）不被 setip 改动**（保留现值），LDI 12H/1DH 仍报 TCP 口 | 改 IP 后重启，用新 IP 向 **20103** 发 text1 验证；端口修改须在 PROTO_CHONGQING 构建验证 |
+| 重庆量产（按 §B.2.1 选编重庆、定义 `PROTO_CHONGQING` 并排除 LDI） | **IP + UDP 端口均生效**：重启后 `app_net_boot_apply` 读 Sector1 → `pl_net_set_ip` + `app_tcp_server_set_port(net_cfg.port)`（**TCP 口两口径统一应用，2026-08-24 修订**——TCP Server 通道仍启动、绑定 net_cfg.port；CQ setip 只写 udp_port、port 保留现值，故 TCP 口不受 setip 影响）；`udp_cq_task` 每轮重建前 `_udp_cq_read_port` 读 Sector1 net_cfg.udp_port（有效 1~65535 即用，无效回退 20103） | 改 IP+端口后重启，用新 IP 向新端口发 text1 / 12B 搜索帧验证；搜索应答 port 字段报 `app_udp_cq_get_port()` |
 
 > **不变量（2026-08-21 方案 B 更新，2026-08-24 端口应用两口径化修订）**：网络配置应用自 2026-08-21 起由中立模块
 > `app_net_boot` 统一兜底（两口径都编入、均在 `app_board_net_cfg_fw_version_update`
@@ -360,10 +360,8 @@ parse 拒绝（与裸机行为一致，不兼容字符串）。
 > EIDE Debug 曾为「LDI 编入 + PROTO_CHONGQING」混合口径，修复前 TCP 口恒 9528
 > 与搜索上报矛盾——代码已按「端口应用不随宏裁剪」兜底，混合口径不再导致
 > TCP 口错配，但默认 IP 口径仍由宏决定，成对纪律保留）。两口径默认记录均含
-> port=9528 / udp_port=20103（方案 B：TCP/UDP 双字段落盘完整记录）。EIDE Debug
-> 目标口径（excludeList 与 defineList 是否成对）须在改动前核对：
-> excludeList 含 `Application/protocol/ldi` 时 defineList 须含 `PROTO_CHONGQING`
-> （CQ 量产口径）；反之不定义（dev 共存口径）。
+> port=9528 / udp_port=20103（方案 B：TCP/UDP 双字段落盘完整记录）。上述配对要求只适用于重庆量产配置。
+> 默认 `Debug` 选用云南信息，重庆和 LDI 都排除，`PROTO_CHONGQING` 保持未定义。
 
 边界语义（已审计）：写盘完成到复位之间无需延时（内部 Flash 擦写为 HAL 轮询同步，
 同裸机 30ms 延时仅为 W25 SPI 写）；`_cq_exec_setip` 忽略落盘返回值、无条件复位

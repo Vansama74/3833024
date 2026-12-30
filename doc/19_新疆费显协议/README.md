@@ -190,9 +190,9 @@
 | 2 | `[0] != 0xFF` | FAKE（首字节快拒） |
 | 3 | `avail < 3` | WAIT（长度字段未到齐） |
 | 4 | `[1] != 0xDC` | FAKE（与 RLS `FF FE` / MM `FF E0` 分道） |
-| 5 | `len = [2]`；`len < 5 || len > 106` | FAKE（不等齐先判：治超帧长 0xDC=220 一类立即排除，不占等待预算；契约注释（`XJ_FRAME_LEN_MAX < 220`）锁此前提） |
+| 5 | `len = [2]`，小于 5 或大于 106 | FAKE，无须等齐整帧。此处检查第三字节，第二字节 `0xDC` 是新疆帧头的一部分 |
 | 6 | `avail < 4` | WAIT（命令字未到齐） |
-| 7 | `[3]` 不在 §2.7 的命令白名单内 | FAKE（交链式探测/1 字节重同步，不消费） |
+| 7 | `[3]` 不在 §2.7 的命令白名单内 | FAKE。本探测器不消费数据，分发器继续尝试其他协议。全部拒绝时寻找下一候选帧头，单次最多跳过 64 字节。 |
 | 8 | `avail < len` | WAIT（整帧未到齐） |
 | 9 | `XOR([0..len-2]) != [len-1]` | FAKE（BCC 第三重隔离） |
 | 10 | READY，写 `*total_len = len` | **仅 READY 写输出参数** |
@@ -207,16 +207,13 @@
 
 | 同槽协议 | 其帧特征 | 与 `FF DC` 的关系 | 隔离结果 |
 |---|---|---|---|
-| 四川治超 SC_OL | `FF + 长度(07~FF，排除 FE) + … + BCC + FF` | **唯一重叠**（0xDC 是其合法长度值） | 四重隔离：长度 ≤106（治超 0xDC=220 > 106 立即 FAKE）、命令字白名单（治超 0x80~0xB9 无 ASCII 字母）、BCC、链式（治超对本协议帧判 WAIT 继续试下一协议 → 本 probe READY 认领） |
+| 四川治超 SC_OL | `FF + 长度(07~FF，排除 FE) + 命令 + … + BCC + FF` | 长度 220 B 时同样以 `FF DC` 开头 | 第三字节是四川治超的命令字，也是新疆的长度字段。现有治超命令均大于 106，新疆在第 5 步拒绝 |
 | RLS | `FF FE …` | `[1]=0xFE` | 第 4 步 FAKE |
 | 缅甸 MM | `FF E0 …`（定长 20） | `[1]=0xE0` | 第 4 步 FAKE |
 | 四川 ETC / 安徽 / `{` 族 | `0A` / `5A` / `7B` | 首字节不同 | 第 2 步 FAKE |
 | GZ_OL | `54 43 4C 59` | 首字节不同 | 第 2 步 FAKE |
 
-⇒ **无需 EIDE 目录互斥**；**非 `{` 帧族 → 不定义 `g_brace_proto_guard`**（与安徽/GZ_OL 的「免互斥」同类）。
-残余误判概率 = 治超帧恰以 `FF DC` 开头且第 4 字节恰为 14 白名单字母之一且 BCC 吻合
-（`14/256 × 1/256 ≈ 2.1e-4`），且要求治超第 2 字节（长度）恰为 0xDC 且 ≤106 —— 与「长度 = 0xDC = 220」互斥，
-实际为 0。
+新疆不属于 `{` 帧族，不定义 `g_brace_proto_guard`。四川治超看到 `FF DC` 时会按 220 B 探测。数据不足时返回 WAIT，分发器继续尝试其他协议。若同槽累积到 220 B，治超探测器还会检查第 220 字节是否为 `FF`，其 BCC 在解析阶段才校验。混编时应验证粘包和残帧，不能仅凭两种长度上限推断不会误判。
 
 ---
 
@@ -224,9 +221,9 @@
 
 | 项 | 值 | 说明 |
 |---|---|---|
-| 帧队列 | `XJ_QUEUE_DEPTH = 3`，`XJ_MSG_SIZE = sizeof(frame_msg_t) + 106 = 114` | 两 mask 共用一队列；`XJ_PAYLOAD_MAX ≤ RB_SIZE_RS485/RS232` 契约注释 |
-| CCMRAM（模块符号级跨度 **1668B**） | 任务帧缓冲 114 + 队列体 `3×114 = 342` + `StaticQueue_t` 80 + 任务栈 1024 + `StaticTask_t` 100 = **1660**（+对齐 8） | 放置理由同 CQ/GZ_OL/YN_OL/MM（SRAM 余量紧；CPU 独占访问无 DMA）。相对 payload=74 时的 1544B 链接增量 **+124**（队列 +96 / 任务帧缓冲 +32 / 对齐差 −4） |
-| SRAM | `.bss` 常驻 **32B**（2×mask 16 + 队列句柄 8 + 心跳时刻 4 + 标志 2）+ **自备两槽体 1568B**（`data` 32 + `bss` 1536） | 多协议口径下 weak 合并、不占；**单协议目标必需**（§2.2） |
+| 帧队列 | `XJ_QUEUE_DEPTH = 3`，`XJ_MSG_SIZE = sizeof(frame_msg_t) + 106 = 118` | 两 mask 共用一队列；`XJ_PAYLOAD_MAX ≤ RB_SIZE_RS485/RS232` 契约注释 |
+| CCMRAM（2026-12-30 新疆组合） | 帧缓冲 118 + 队列体 `3×118 = 354` + `StaticQueue_t` 80 + 任务栈 1024 + `StaticTask_t` 100 = 1676 B | 样本中对象内部对齐 8 B，`app_xj_proto.o` 的 `.ccmram` 跨度为 `0x694`（1684 B），不含对象后的填充。旧帧头的对照数据见 §6。 |
+| SRAM | 两个 64 位掩码、队列句柄、心跳计时和运行标志。RS485 与 RS232 各提供 768 B 缓冲体 | 多个协议在同一串口共用一份缓冲体，控制结构与填充按目标 map 核对 |
 | Flash | 模块整体（probe/解析/执行/任务/应答/文案）相对 9 命令基线 `text +1664`（含本轮 RB getter +16）/ `rodata +240`（全协议口径，见 §6） | 见 §6 |
 | 任务 | `PL_TASK_STATIC_STORAGE(xj_handle, 256)`（256 words = 1KB），`osPriorityNormal` | 只创建一次、永不退出 ⇒ 静态落 CCMRAM |
 | 渲染互斥 | 所有「清屏 + 渲染 + 提交」整段持 `app_scroll_render_lock()` | 与滚动渲染/其它协议串行 |
@@ -240,7 +237,7 @@
 
 - `INC_DIRS` 增 `-I Application/Inc/ProtocolParser_XinJiang`
 - `SRC_APPLICATION` **末尾**追加 3 个 .c（`app_xj_proto.c` / `app_xj_proto_parse.c` / `app_xj_proto_cmd.c`）
-  —— 放在所有既有协议之后 ⇒ **新疆 probe 优先级最低**（同槽重叠时既有协议先认领，最安全）。
+  当时按源文件顺序追加。现行 EIDE 的文件树顺序不决定注册顺序。
 
 ### 5.2 EIDE
 
@@ -253,24 +250,20 @@
 
 | # | 操作 | 2026-10-12 落地结果（〔历史口径，2026-10-13 起已被 target 重组取代〕） |
 |---|---|---|
-| 1 | `files` 节点新增源文件 | 已增 `Application/protocol/ProtocolParser_XinJiang` 虚拟文件夹（3 个 .c，**排在 `rls` 之后**）。注：EIDE 实际链接/probe 顺序由 `objlist` **路径字典序**决定（与 yml 收录序无关），本模块在 Debug 编入集中仍排全部协议之后 ⇒ **probe 优先级最低**（设计目标达成）。**该 `files` 收录现仍有效**（模块文件在树内、点选即可编） |
-| 2 | `targets.Debug.incList` 增包含路径 | 已增 `Application/Inc/ProtocolParser_XinJiang`（**不带 `-I`**，EIDE 条目格式；I7 不变量硬要求）。**现仍有效**（Base/Debug 的 `incList` 保留全部模块私有头路径） |
-| 3 | 目标选择 | 〔当时〕**`targets.Debug` 编入**（不在 `excludeList`）+ `defineList` 追加 **`XJ_FAULT_SCREEN=0`**（共存构建关闭 15s 心跳维护屏）；**`targets.Myanmar` 明确排除**（`excludeList` 增该虚拟文件夹）且 `incList` 兜底同路径；**`targets.Release` 不动**（`incList` 仍是已删除的 `Drivers/BSP/*` 旧路径 = 非可用入口；**该 target 后于 2026-10-13 删除**）。**〔2026-10-13 现态〕Base/Debug 基线排除本模块、无 `XJ_FAULT_SCREEN=0`；`Myanmar` target 已删除——见本节顶部「现状」条** |
-| 4 | 收尾 | **待用户执行 `EIDE: Reload Project`**（否则 EIDE 用内存模型回写 yml 时可能丢失外部条目；Reload 后 EIDE 按自己格式回写 yml 属预期） |
+| 1 | 收录源文件 | `Application/protocol/ProtocolParser_XinJiang` 收录 3 个 .c。该次构建中新疆的 probe 最后注册，其他配方按实际链接与注册顺序核查。 |
+| 2 | 包含路径 | `targets.Debug.cppPreprocessAttrs.incList` 包含 `Application/Inc/ProtocolParser_XinJiang`，条目不带 `-I`。 |
+| 3 | 目标选择 | 2026-10-12 的 `Debug` 编入新疆并定义 `XJ_FAULT_SCREEN=0`。2026-10-13 重组工程时删除了 `Myanmar` 和 `Release` 两个目标。 |
+| 4 | 重新加载 | 外部编辑工程配置后立即执行 `EIDE: Reload Project`。 |
 
 - **等价口径实测**（`.analysis/xinjiang/eide_20261012/`：`Debug.before/after.mk` + `build_before/after.log` +
   `size_before/after.txt`；独立 `BUILD_DIR`，未触碰 `build/Debug/`）——Debug 编入 **206 → 209** 个 .c（+3）、
   `.text 133544 → 135160` / `.rodata 192232 → 192480` / `.data 1632`（±0）/ `.ccmram 17260 → 18804` /
   `.bss 116420 → 116452`（Δ = **+1616 / +248 / +1544 / +32**）、告警仍 **3 条既有 HAL**。
 - **`XJ_FAULT_SCREEN=0` 生效判据**（三重）：链接后 `xj_fault_screen_show` 与「系统维护中」**均为 0**；
-  同一 `.o` 内为 **1/1**（证明是链接期 `--gc-sections` 丢弃而非源码缺失）；正对照 `build/xj_b2/Project_STD.elf`
-  （上一轮默认开关口径）= **1/1**〔该 ELF 属抽样中间产物，2026-10-12 已随 `build/xj_*` 清理；
-  重跑 `make -j8 BUILD_DIR=build/xj_b2` 可重建，判据记录见 `.analysis/xinjiang/eide_20261012/assertions.txt`〕。该开关在本口径下的净效果 = **text −288 / rodata −16 / bss −8**（`Debug.after_faulton.mk`
-  对照构建实测），与 §6 全协议口径记录**逐字节一致**。
+  同一 `.o` 内为 **1/1**。上一轮开启维护屏时，两者在 ELF 中均为 **1/1**。当时关闭维护屏后，text 减少 288 B、rodata 减少 16 B、bss 减少 8 B，和 §6 的全协议对照一致。旧对照产物已清理。
 - 结构不变量 `check_eide_targets.py` **改前 14/15 → 改后 14/15**（唯一失败 = 既有 Debug `PROTO_CHONGQING` ↔
   CQ 模块错配 I6，非本轮引入；新疆相关不变量全绿）；Myanmar 等价 Makefile 改前/改后**逐字节相同**（不含新疆 3 文件）。
-  〔**2026-10-13 更新**：该脚本已随 `.analysis/` 移除；**该 I6 遗留已随 target 重组清零**（Base/Debug 基线不定义 `PROTO_CHONGQING`）；
-  `Myanmar` target 亦已删除〕
+  该脚本已在 2026-10-13 移除。当前唯一的 `Debug` 目标默认排除重庆且未定义 `PROTO_CHONGQING`。
 - 方法学注记：脚本产出的是 **EIDE 目标「源文件集等价」** Makefile（用本仓 Makefile 的 Debug 旗标 `-Og -g`），
   与 EIDE 真实旗标（`optimization: level-3`）略有差异 ⇒ 绝对段尺寸仅供同口径对照，**本表 Δ 为同一旗标下的真 A/B**。
 
@@ -297,11 +290,7 @@
 | B1−B0（掩码扩容归因） | +592 | ±0 | ±0 | ±0 | +588 | +4 | +592 | — |
 | B2−B1（新疆模块归因） | +1856 | +248 | ±0 | **+1544** | +32 | ±0 | +32 | — |
 
-- **B0/B1/B2 口径**：`make -j8 BUILD_DIR=build/xj_b{0,1,2}`（各自独立目录全量构建，避免 EIDE 残留 elf 干扰；
-  `build/Debug/` 未触碰）。
-  〔注（2026-10-12 工作区清理轮）：本节及 §6.1~§6.3 的全部 `BUILD_DIR=build/xj_*` 抽样目录属中间产物，
-  已随工作区清理删除（`rm -rf build/xj_*`）；归档证据 = `.analysis/xinjiang/`（`size_*.txt` / `build_*.log` /
-  `r2_evidence/`），按各行命令重跑即可重建目录。〕
+- **B0/B1/B2 历史样本**。三个配置分别在独立目录全量构建。2026-10-12 已清理这些目录，早期构建入口和检查脚本也已移除。本节及 §6.1～§6.3 的结果仅供追溯，现行 EIDE 选编见 §5.2。
 - 掩码扩容归因：`g_dispatch` 488 → 912B（+424）、35 个协议模块 `s_*_mask` 4→8B（+140）、对齐填充（+24）；
   `.text` 增量 = 64 位 ctz/掩码运算 + 各 init 的 8 字节 mask 存取（`frame_dispatch_task +110`、
   `app_channel_dispatch +40`、`app_proto_register +36`、`bit_ctz64 +32` 等）。
@@ -341,9 +330,9 @@
 - 归因：text/rodata = ①14 命令白名单 + `'S'` 四形态 + `'D'/'C'/'Z'/'P'` 应答 + 8 条文案 + ②帧长口径 74→106、
   'T' N≤6、'D' 全屏 7+16N（本轮 RB getter 只占 **+16B text**）；ccmram +128 = 队列 `3×(82→114)` +96 与
   任务帧缓冲 `82→114` +32；**bss ±0 = 自备槽体被同槽 weak 合并**（多协议口径无额外 SRAM）。
-- 模块自身 `.ccmram` 跨度（`nm` 符号级）：任务帧缓冲 114 + 队列体 342 + cb 80 + 栈 1024 + TCB 100 = 1660（+对齐 8）= **1668B**。
+- 8 B 帧头时期模块自身 `.ccmram` 跨度（`nm` 符号级）：任务帧缓冲 114 + 队列体 342 + cb 80 + 栈 1024 + TCB 100 = 1660（+对齐 8）= **1668B**。
 
-#### 6.3.1 用户目标口径 A/B：自备 RB 的代价（等价 EIDE Debug = IAP + LDI + 新疆）〔**2026-10-12 当时口径**；2026-10-13 target 重组后 Base/Debug = 基线，该子集需在 GUI 按需点选，见 `doc/构建开关总表.md` §7〕
+#### 6.3.1 自备 RB 的代价（2026-10-12 历史对照，IAP + LDI + 新疆）
 
 Makefile 原由 `python3 .analysis/myanmar/check_eide_targets.py --target Debug --emit-make /tmp/xjmk/Debug.mk` 生成
 （**该脚本已随 `.analysis` 移除**；生成物 = 与 EIDE Debug 等价的 28 个 app 源文件、显示 `dev_display_1_263.c`、
@@ -417,10 +406,7 @@ DEFINES 含 `PROTO_CHONGQING` / `XJ_FAULT_SCREEN=0`）；
    - 若是 `FE DB …` ⇒ 用的是下载位图 `'B'`（未实现，需补）；
    - 若整帧 > 106B ⇒ 还有更长形态（需再放宽）；
    - 响应核对：`'C'`/`'Z'` 会回 `FF DC 05 43/5A BCC`（本轮已实现），`'T'`/`'O'` 单向不回。
-4. **EIDE**：〔2026-10-13 起〕**加回新疆 = 在 GUI 取消排除 `ProtocolParser_XinJiang` 那一条**（维护屏默认开；
-   要关再往 `defineList` 加 `XJ_FAULT_SCREEN=0`，见 `doc/构建开关总表.md` §7.2 第 3 条）；改完（GUI 或 yml）
-   必须 `EIDE: Reload Project`。〔历史〕原为「按 §5.2 收录后 Reload」——Base/Debug 基线现已排除本模块，
-   收录项本身仍在（`files` / `incList`）。
+4. 在 `Debug` 取消排除 `ProtocolParser_XinJiang`，按产品需要选择其他协议。维护屏默认开启，关闭时定义 `XJ_FAULT_SCREEN=0`。执行 `EIDE: Reload Project` 后重建，见 `doc/构建开关总表.md` §7.2 第 3 条。
 5. 无显示构建下：`'T'`/`'C'`/维护屏走判空跳过，灯控/语音正常（`check_display_guards.py` 已覆盖）。
 
 ---

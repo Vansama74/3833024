@@ -110,7 +110,7 @@ RJ45 槽 RB（1536B）由 IAP/LDI/CQ 同槽 weak 提供，本模块只 acquire�
 | 4 | 屏宽/屏高字段 | 举例 192×80 | 读取后忽略 | **忽略**（与安徽/四川等既有裁决一致：坐标上限以模组驱动实际屏幕尺寸为准） |
 | 5 | 颜色 `00 00 FF` | 文档称"蓝" | 映射为 **yellow** | **复现源固件**（现场操作员看到的"蓝=黄"是既有事实；`display_color_t` 与源枚举同构，1:1 直映） |
 | 6 | 端口字段字节序 | 未明示 | 写小端 / 读大端（自身不自洽，缺陷） | **改为高字节在前 BE16**（**2026-09-15 用户裁决，有意偏离协议文档与源固件**，对齐上位机现行帧：写 10028 发 `27 2C`，见 §13.5.1）；落 Sector1 由 STD 统一路径读回（无源固件「写读不自洽」缺陷）。**仅此一个字段**：帧长、`0x20` 的 X/Y/屏宽/屏高仍为小端 LE16 |
-| 7 | 未知命令跳过长度 | — | 跳 `tempLen + 4`（越跳 4B，可吞下一帧帧头） | **不复制**：超长/非法帧由 probe 判定后整帧 SKIP 或 1 字节重同步，不越跳 |
+| 7 | 未知命令跳过长度 | — | 跳 `tempLen + 4`（越跳 4B，可吞下一帧帧头） | 长度在环缓可用范围内、结构完整但超过解析上限的帧返回 SKIP，按帧长跳过。非法帧返回 FAKE，交分发器继续探测。 |
 | 8 | `tempLen` 未初始化 | — | 字号非 16/24/32 时使用未初始化变量 | **不复制**：字号非法 → `GZ_OL_PARSE_ERR_PARAM` 整帧丢弃 |
 | 9 | 环形缓冲回绕缺陷 | — | `headPosition >= BUFFER_MAX` 时错误重置 `tailPosition` | **不复制**：帧由 STD 统一 RB/dispatch 管理 |
 | 10 | 收到数据即开自动调光 | 未定义 | 有（`lightFLAG = true`） | **复现**：每帧处理前 `gz_ol_resume_auto_dim()`（解除 `0x80` 的挂起） |
@@ -190,14 +190,9 @@ RJ45 槽 RB（1536B）由 IAP/LDI/CQ 同槽 weak 提供，本模块只 acquire�
 ---
 
 ## 5. 构建口径
+工程仅保留 `Debug`，默认排除 `ProtocolParser_GuiZhou_Overload`。该目录与头文件路径已收录。构建贵州治超单协议固件时，排除默认云南信息，再取消排除贵州治超。保留 IAP，按实际产品选择显示驱动。
 
-- **Makefile**：`INC_DIRS` 增 `Application/Inc/ProtocolParser_GuiZhou_Overload`；
-  `SRC_APPLICATION` 增 4 个源文件（紧随 `ProtocolParser_GuiZhou` 之后）；
-  **`PROTO=ALL` 与 `PROTO=CQ` 两口径均编入**（与其它地区协议一致；`PROTO=CQ` 只剔除 LDI 目录）。
-- **EIDE Debug**〔**2026-10-12 当时口径**；2026-10-13 target 重组后 Base/Debug = 基线、排除全部 13 个协议目录，
-  要用本协议在 GUI 取消排除该虚拟文件夹即可（GZ_OL 与其它协议无互斥要求）〕：`virtualFolder → Application → protocol → ProtocolParser_GuiZhou_Overload`
-  新增节点（4 文件）+ `targets.Debug.cppPreprocessAttrs.incList` 增 include 目录；
-  **excludeList 不动**（无互斥要求）→ 当时本协议在 EIDE Debug 目标内**编入**。
+历史上，2026-10-12 的 Debug 和旧全协议、重庆开发配置都曾编入本模块。
 - ⚠ **外部改 `eide.yml` 后必须在 EIDE 执行 `EIDE: Reload Project`**，期间不做任何触发
   保存的 GUI 操作（EIDE 会用自己的内存模型回写 yml，历史两次冲掉外部编辑）。
 
