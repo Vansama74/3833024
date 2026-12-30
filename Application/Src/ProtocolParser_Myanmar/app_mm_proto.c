@@ -101,9 +101,9 @@ static void _mm_default_display_init(void)
 
 /**
  * @brief  缅甸 2D 费显协议模块初始化（`sw_app_initcall` 自注册）。
- * @note   次序：acquire RS232 槽 → register → bind → 注册开机默认画面（仅带显示驱动）→
- *         `mm_apply_init()` 接管干接点（**建任务前完成**，避免上电沿出现未定义灯态窗口）→
- *         建静态队列 → 建处理任务；`CH_ID_RS232_1`（USART6 语音 TX）**禁止绑定**，详见
+ * @note   次序：DryNode 在 hw_dev_initcall 阶段接管 PE12/PE11/PE10 并点亮默认红灯；本模块随后
+ *         acquire RS232 槽 → register → bind → 注册开机默认画面（仅带显示驱动）→
+ *         复位箭头映射 → 建静态队列 → 建处理任务；`CH_ID_RS232_1`（USART6 语音 TX）**禁止绑定**，详见
  *         doc/16_缅甸2D费显协议/README.md §7.1。
  */
 void mm_proto_init(void)
@@ -122,9 +122,7 @@ void mm_proto_init(void)
      * （doc/16_缅甸2D费显协议/README.md §14.3） */
     _mm_default_display_init();
 
-    /* 干接点接管（默认红叉）必须在建任务前完成，避免上电沿出现未定义灯态窗口；
-     * PE12/PE11/PE10 的 EXTI 摘除与推挽接管见 app_mm_proto_cmd.c
-     * （doc/16_缅甸2D费显协议/README.md §4.2）。 */
+    /* DryNode 已在 hw_dev_initcall 完成引脚接管和默认红灯输出。本模块只复位箭头交换状态。 */
     mm_apply_init();
 
     s_mm_queue = osMessageQueueNew(MM_QUEUE_DEPTH, MM_MSG_SIZE, &s_mm_queue_attr);
@@ -212,7 +210,7 @@ static proto_probe_sta_t mm_probe_frame(const channel_t *ch, const ring_buffer_t
 void mm_proto_handle_task(void *argument)
 {
     (void)argument;
-    [[gnu::section(".ccmram")]] static uint8_t msg_buf[MM_MSG_SIZE];
+    [[gnu::section(".ccmram")]] static _Alignas(frame_msg_t) uint8_t msg_buf[MM_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
 
     for (;;) {

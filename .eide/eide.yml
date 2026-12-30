@@ -343,6 +343,18 @@ virtualFolder:
             - path: Device/Comm/dev_rs485.c
             - path: Device/Comm/dev_rs232_voice.c
           folders: []
+        - name: TrafficLight
+          files:
+            - path: Device/TrafficLight/TrafficLight.c
+            - path: Device/TrafficLight/DefaultTL.c
+            - path: Device/TrafficLight/DryContact2.c
+            - path: Device/TrafficLight/DryNode.c
+          folders: []
+        - name: FlashLight
+          files:
+            - path: Device/FlashLight/FlashLight.c
+            - path: Device/FlashLight/DefaultFL.c
+          folders: []
         - name: Network
           files:
             - path: Device/Network/dev_dp83848.c
@@ -375,8 +387,6 @@ virtualFolder:
         - name: LaneLight
           files:
             - path: Device/LaneLight/dev_lane_light.c
-            - path: Device/LaneLight/default/dev_LaneLight_default.c
-            - path: Device/LaneLight/DryContact/dev_LaneLight_DryContact.c
           folders: []
     - name: Platform
       files:
@@ -500,10 +510,10 @@ targets:
       - <virtual_root>/Application/protocol/ProtocolParser_Anhui
       - <virtual_root>/Application/protocol/ProtocolParser_XinJiang
       - <virtual_root>/Device/Display/dev_display_1_263.c
-      - <virtual_root>/Device/LaneLight/DryContact/dev_LaneLight_DryContact.c
+      - <virtual_root>/Device/TrafficLight/DryContact2.c
+      - <virtual_root>/Device/TrafficLight/DryNode.c
       - <virtual_root>/Application/protocol/ProtocolParser_GuangXi
       - <virtual_root>/Application/protocol/ProtocolParser_QingHai
-      - <virtual_root>/Device/LaneLight/dev_LaneLight_DryContact.c
       - <virtual_root>/Device/Display/dev_p5_64x32_.c
       - <virtual_root>/Application/protocol/ProtocolParser_ChongQing
       - <virtual_root>/Device/Display/dev_display_1_969.c

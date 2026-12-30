@@ -2,8 +2,8 @@
  * @file    app_mm_proto.h
  * @brief   缅甸 2D 费显协议（车道灯开关量控制）公共定义
  *
- * 契约（改错静默致现场故障）：① 干接点高有效（点亮 = 输出高）；上电默认红灯亮；
- * ② 接管顺序固定；按线摘 EXTI（禁整条 IRQ 禁用）；
+ * 契约（改错静默致现场故障）：① DryNode 负责 PE12/PE11/PE10、高有效和上电默认红灯；
+ * ② 缅甸协议只调用 Device/TrafficLight，不直接接管 GPIO 或 EXTI；
  * ③ 非本模块命令须结束码正签名才 SKIP；④ 只绑 CH_ID_RS232，禁绑 RS232_1；
  * ⑤ 队列/帧缓冲/任务栈置 CCMRAM；⑥ 箭头交换仅运行态；⑦ 9600 8N1（现场 DIP1 置 OFF）。
  * 详见 doc/16_缅甸2D费显协议/README.md §3、§4、§6、§7、§13、§14
@@ -97,19 +97,15 @@ bool mm_arrow_map_toggle(void);
 bool mm_arrow_map_is_swapped(void);
 
 /**
- * @brief  干接点输出单一映射点（灯位 → 端口/引脚/有效电平）。
+ * @brief  通过 DryNode 后端驱动单一灯位。
  * @param  lamp  目标灯位（红灯 / 左下箭头灯 / 右下箭头灯）。
  * @param  on    true=闭合（开灯）/ false=断开（关灯）。
- * @note   引脚与极性只在 `app_mm_proto_cmd.c` 的 `s_mm_lamp_map` + `_mm_drive()` 里改
- *         （详见 doc/16_缅甸2D费显协议/README.md §3）。
  */
 void mm_apply_lamp(mm_lamp_t lamp, bool on);
 
 /**
- * @brief  干接点输出层上电初始化：接管三路为推挽输出，**默认显示红叉 = 红灯 S1/PE12 点亮**。
- * @note   接管顺序（无毛刺，契约 ②）：写「灭」电平（由映射表推导）→ 按线摘 EXTI（`pl_gpio_release_exti`，
- *         **不碰其它线/NVIC**）→ 切推挽输出 → 点亮红灯（唯一动作点 `mm_apply_lamp()`）；协议帧到达后
- *         照常按帧驱动（`0x90 00` 仍可关红灯）；箭头交换开关同时复位为默认态。
+ * @brief  复位缅甸协议运行态箭头映射。
+ * @note   DryNode 的引脚接管和上电红灯由 hw_dev_initcall 完成，本函数只复位箭头交换状态。
  */
 void mm_apply_init(void);
 
