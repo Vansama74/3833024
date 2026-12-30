@@ -4,7 +4,8 @@
 > 其他文档（`doc/CLAUDE.md`、`doc/08_协议模块接入规则/`）涉及 LDI 状态、门禁、
 > 断链复位的表述一律以本文为准；本文与代码不一致时以代码为准并回改本文。
 >
-> 最近一次代码对齐：2026-11-18（断链边沿复位 + 会话锚点 + E0H 身份校验 +
+> 2026-12-30 更新快速重连、命令门禁与定时上报，见 §4.2。
+> 2026-11-18（断链边沿复位 + 会话锚点 + E0H 身份校验 +
 > 门禁拒绝回错误应答 + 0AH host 零值守卫，四项同日落地并完成板上回归）。
 > **2026-11-19 追加**：身份字段零值语义（0AH 成对守卫 / 0BH 0 为合法值，见 §6）
 > 与 `LDI_MODULE_LIST` 模块实现列表单一真源（见 §7）。
@@ -90,11 +91,9 @@ uint32_t sess_gen;         // 锚定时的通道注册代次（app_channel_link_
 
 ### 4.2 复位语义：边沿触发，只执行一次
 
-`ldi_timer_task` 每秒取当前会话通道：
+每帧经过命令门禁前，以及定时任务每秒选取上报通道前，都用 `ldi_expire_session` 核对原会话。快速重连可复用静态实例地址，必须同时核对代次。旧代次失效时先回到 UNINIT，再处理新连接的首帧，避免把新 E0H 误当成同一 READY 会话的重复应答。同代次重复 E0H 仍保持 READY。
 
-```
-cur = (sess_ch_id != 0) ? app_channel_get(sess_ch_id) : app_channel_get(CH_ID_TCP_CLIENT)
-```
+锚点检查、认证写入及初始化完成时的状态推进分别由短临界区保护。定时任务在临界区内取通道和代次快照，退出后再组帧、取发送锁和入队。已注销的通道不能通过发送前的代次核验。
 
 先做**非法态自愈**：`sess_ch == nullptr` 但 `state != UNINIT`（1AH 置 READY 与
 断链复位竞态的历史残留，现已被 `cmd_init` 复检挡住）→ 直接拉回 UNINIT 并清
@@ -105,8 +104,8 @@ cur = (sess_ch_id != 0) ? app_channel_get(sess_ch_id) : app_channel_get(CH_ID_TC
 - `cur->state != CH_STATE_UP`（连接断开），或
 - `app_channel_link_gen(sess_ch_id) != sess_gen`（同一实例被复用重连）。
 
-复位动作：`state = UNINIT; sess_ch = nullptr; sess_ch_id = 0;
-last_cert_tick = last_rpt_tick = 0;`，随后本拍 `continue`。
+复位动作：`state = UNINIT; sess_ch = nullptr; sess_ch_id = 0; sess_gen = 0;
+last_cert_tick = last_rpt_tick = 0;`，定时任务本拍跳过发送，收帧任务继续按新状态检查当前帧。
 
 另：`cmd_init` 置 READY 前必须复检 `state == AUTHED && sess_ch == ch &&
 注册代次一致`，不复检会出现「READY 且无锚点」的永久非法态（永不复位、0CH 退化

@@ -45,10 +45,10 @@
 
 | 三元组 | 含义 | 本工程动作 |
 |---|---|---|
-| `FF 00 FF` | 通行绿灯亮 | `dev_io_lane_light(true)` |
-| `00 00 00` | 通行绿灯灭（= 红灯亮） | `dev_io_lane_light(false)` |
-| `01 01 00` | 通行红灯亮 | `dev_io_lane_light(false)` |
-| `00 01 FF` | 通行红灯灭（= 绿灯亮） | `dev_io_lane_light(true)` |
+| `FF 00 FF` | 绿灯亮（通行） | `dev_lane_light_set(DEV_LANE_LIGHT_GREEN_ARROW)` |
+| `00 00 00` | 绿灯灭（禁行） | `dev_lane_light_set(DEV_LANE_LIGHT_RED_CROSS)` |
+| `01 01 00` | 红灯亮（禁行） | `dev_lane_light_set(DEV_LANE_LIGHT_RED_CROSS)` |
+| `00 01 FF` | 红灯灭（通行） | `dev_lane_light_set(DEV_LANE_LIGHT_GREEN_ARROW)` |
 | `01 02 FF` | 报警（黄闪）开 | `dev_io_flash_light(true)` |
 | `02 02 00` | 报警（黄闪）关 | `dev_io_flash_light(false)` |
 
@@ -135,7 +135,7 @@
 
 - 亮度：`0/1/2/3 → 8/6/4/2`（`DEV_DISPLAY_BRIGHTNESS_MAX = 8`），并 `osThreadSuspend`
   光敏任务（只挂起一次）。协议无「恢复自动」命令，直到重启才恢复（与旧固件一致）。
-- 灯：`dev_io_lane_light`（PD14，单红/绿通行灯）+ `dev_io_flash_light`（PD15，报警/黄闪）。
+- 灯：`dev_lane_light_set` 控制车道灯（通行按后端亮绿灯或左箭），`dev_io_flash_light` 独立控制黄闪。见[通行灯抽象与实现](../02_LDI协议与外设接口/通行灯抽象与实现.md)。
 - 语音：`dev_rs232_voice_play()`（USART6 旁路，帧 `FD 00 len 01 01 + GBK`，与旧固件同格式）。
   - 礼貌语 1~5：`您好,欢迎光临` / `您好,免费车` / `谢谢合作,祝您一路平安` / `请出示通行卡` / `再见`。
   - 收费语音：`您好,请交费 X 元`；金额按「分」格式化（`%lu.%02u`，分为 0 只念整数）；
@@ -207,7 +207,7 @@ WAIT / FAKE **不写**。
 
 `0xAA` 在 RS485 / RS232 / RJ45 三槽对现有协议均唯一（现有首字节：`0x7B` / `0x0A` / `0x5A` /
 `0x54` / `0xFF` / `0x5A5A5A5A` / `0xFFFF`）⇒ **不需要 EIDE 目录互斥、不定义 `g_brace_proto_guard`**。
-本协议可在任意现有协议集合中同编。
+上述结论仅限帧识别。若同时选编缅甸 2D，其三线须由缅甸协议独占，必须排除全部车道灯后端，广西命令无法驱动车道灯。
 
 ---
 
@@ -324,9 +324,9 @@ SRAM 合计 +136B（`._user_heap_stack` 不变）。
 | 清屏（空文本） | `AA 01 BB 51 54 66 01 00 00 02 63 FF` | 清屏，回 `1B` |
 | 亮度最亮 | `AA 01 BB 4B 4C 00 00` | 8 档，回 `1B` |
 | 亮度最暗 | `AA 01 BB 4B 4C 03 03` | 2 档，回 `1B` |
-| 绿灯亮 | `AA 01 BB 4B 5A FF 00 FF` | PD14 高，回 `1B` |
-| 红灯亮 | `AA 01 BB 4B 5A 01 01 00` | PD14 低，回 `1B` |
-| 报警开 | `AA 01 BB 4B 5A 01 02 FF` | PD15 高，回 `1B` |
+| 绿灯亮 | `AA 01 BB 4B 5A FF 00 FF` | 默认 `DefaultTL` 下 PD14 高，回 `1B` |
+| 红灯亮 | `AA 01 BB 4B 5A 01 01 00` | 默认 `DefaultTL` 下 PD14 低，回 `1B` |
+| 报警开 | `AA 01 BB 4B 5A 01 02 FF` | 默认 `DefaultFL` 下 PD15 高，回 `1B` |
 | 礼貌语 1 | `AA 01 BB 56 4F 00 01 FF` | 播「您好,欢迎光临」，回 `1B` |
 | 收费 12345.67 | `AA 01 BB 56 4F 01 31 32 33 34 35 36 37 FF` | 播「您好,请交费12345.67元」，回 `1B` |
 | 全屏红 | `AA 01 BB 01 01 00 00` | 整屏红，不回 |

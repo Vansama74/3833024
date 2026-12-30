@@ -6,7 +6,7 @@
  *   hw: pre(0) → pl(1) → dev(2) → post(3)
  *   sw: pre(0) → pl(1) → dev(2) → app(3) → post(4)
  *   pl = Platform 层, dev = Device 层, app = Application 层
- *   同层内按符号名字母序排列
+ *   同层内按链接器输入的对象文件顺序排列（当前 EIDE .lnp 通常按路径排序）
  */
 
 #pragma once

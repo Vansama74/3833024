@@ -13,8 +13,8 @@
 > - 文件划分为 3+3：`app_cq_proto.c`（注册/probe/双任务/cJSON 钩子）、
 >   `app_cq_proto_parse.c`（JSON/二进制纯解析）、`app_cq_proto_cmd.c`（命令执行/位图/故障屏）；
 >   **上电画面不实现**（2026-08-21 撤销 `app_cq_proto_default.c`，使用系统默认显示「欢迎行驶\n高速公路」）；
-> - Makefile `PROTO ?= ALL` / `PROTO=CQ`（剔除 LDI 目录 + `-DPROTO_CHONGQING`）；
-> - 队列深度 3、payload 1044、msg 1052、静态体 3156B（**置 CCMRAM**，见 doc/06-04）；
+> - 重庆量产用 EIDE 编入 `ProtocolParser_ChongQing`，定义 `PROTO_CHONGQING` 并排除 LDI（见 B.2.1）。
+> - 队列、任务帧和共用解析区在 SRAM，任务栈与 TCB 在 CCMRAM（见 B.3.1）。
 > - **端口语义（2026-08-21 方案 B 定稿：TCP/UDP 端口彻底分离）**：Sector1.net_cfg
 >   新增 `udp_port`（CQ UDP 业务口专有，setip 写入，默认 20103）；业务口
 >   `PROTO_CHONGQING` 构建读 `net_cfg.udp_port`（有效即用，无效/0 回退 20103）；
@@ -46,7 +46,7 @@
 
 ### B.1.2 与 LDI 的产品关系（已确认）
 
-**编译期互斥**：重庆固件不含 LDI，LDI 固件不含重庆。编译切换由 **EIDE 的 `defineList`/`excludeList`（GUI 按需点选）** 实现（如加 `PROTO_CHONGQING` + 排除 LDI 目录；配方见 `doc/构建开关总表.md` §7.2 第 2/7 条；原「Makefile 条件编译」已随 Makefile 移除作废）。
+**量产固件编译期互斥**。重庆固件排除 LDI，LDI 固件排除重庆。EIDE 配置见 B.2.1。
 
 ### B.1.3 与裸机工程的关系
 
@@ -66,7 +66,7 @@ Application/Src/ProtocolParser_ChongQing/
 └── app_cq_proto_cmd.c      # 命令执行（渲染/IO/语音/网络/32×32 位图/故障屏）
 
 Application/Inc/ProtocolParser_ChongQing/
-├── app_cq_proto.h          # CQ_PAYLOAD_MAX=1044 / CQ_MSG_SIZE=1052 /
+├── app_cq_proto.h          # CQ_PAYLOAD_MAX=1044 / CQ_MSG_SIZE=1056 /
 │                           #   CQ_QUEUE_DEPTH=3 / 命令枚举 / 12B 二进制帧常量
 ├── app_cq_proto_parse.h    # cq_parse_frame 声明 + cq_parsed_cmd_t
 └── app_cq_proto_cmd.h      # cq_execute_cmd / cq_render_fault_screen 声明
@@ -85,13 +85,17 @@ Application/Inc/ProtocolParser_ChongQing/
 
 ### B.2.1 构建编入
 
+重庆量产只用 EIDE。在当前目标取消排除 `ProtocolParser_ChongQing`，在 `defineList` 加入 `PROTO_CHONGQING`，并在 `excludeList` 排除 `<virtual_root>/Application/protocol/ldi`（见[构建开关总表](../构建开关总表.md) §7.2 第 2、7 条）。只编入重庆模块不会启用量产默认 IP 和 UDP 端口策略。
+
+**历史记录（旧构建方式已停用）**
+
 | 文件 | 改动 |
 |------|------|
 | `Makefile` | `INC_DIRS` 增加 `Application/Inc/ProtocolParser_ChongQing/`；`SRC_APPLICATION` 条件追加 |
 | `.eide/eide.yml` | 增加同组源文件（放在 CQ 条件组中） |
 | ThirdParty | 引入 **cJSON**：`Middlewares/Third_Party/cJSON/` |
 
-**编译期切换方案（已落地实态）**：
+旧版编译期切换方案如下。
 
 ```makefile
 PROTO ?= ALL                          # 默认全协议 dev 构建（-DSTD_ALL_PROTO）
@@ -105,11 +109,7 @@ endif
   源码收录序，CQ 必须后于 LDI）；cJSON.c 恒定编入第三方源列表。
 - `PROTO=CQ` 分支仅剔除 LDI 目录文件 + 追加 `-DPROTO_CHONGQING`；`{` 帧族
   （青海/山东/贵州/四川MTC）仍编入且保留 `-DSTD_ALL_PROTO` 豁免守卫。
-- 量产 EIDE 互斥配置：`Application/protocol/ProtocolParser_ChongQing` 文件夹与
-  incList 条目已入 `.eide/eide.yml`〔**2026-10-13 现状更新**：Base/Debug 基线**排除 CQ 模块与 `ldi`、
-  也不定义 `PROTO_CHONGQING`**——恢复 CQ 量产口径 = 在 GUI 取消排除 CQ 模块 **且** 把 `PROTO_CHONGQING`
-  加回 `defineList`（否则只「能收 JSON」不含量产语义），LDI 互斥按既有 excludeList 纪律操作
-  （添加 `<virtual_root>/Application/protocol/ldi` 排除项）；配方见 `doc/构建开关总表.md` §7.2 第 2/7 条〕。
+- 2026-10-13 的 EIDE Base/Debug 基线排除重庆和 LDI，未定义 `PROTO_CHONGQING`。
 
 ---
 
@@ -119,19 +119,25 @@ endif
 
 ```
 UDP 收包 (业务口 20103 / 搜索口 10011)
-  → app_channel_dispatch
-  → ring_buffer (id=1, RB_GROUP_PROTO)
+  → app_channel_dispatch_packet
+  → ring_buffer（按 `CH_ID_UDP` / `CH_ID_UDP_CQ` 使用各自逻辑通道槽）
   → frame_dispatch_task
-  → cq_proto_probe_frame
+  → cq_probe_frame
        ├─ '{' → 花括号深度定界 → READY (JSON 帧)
        └─ FF FF + 固定 12B 特征匹配 → READY (二进制帧)
-  → g_cq_queue（静态队列，置 CCMRAM）
+  → s_cq_queue（静态队列，SRAM）
   → cq_proto_handle_task
-       ├─ JSON → cJSON_Parse（钩子=FreeRTOS 堆）→ "cmd" 查表 → g_cq_cmd_table[]
+       ├─ JSON → cq_parse_frame → cJSON_Parse → 查命令名、复制文本 → cJSON_Delete → cq_execute_cmd
        └─ BIN  → cq_execute_cmd 内 _cq_exec_bin_reboot / _cq_exec_bin_search
   → 执行层直调 STD 设备接口（app_render / dev_display / dev_io_ctrl /
      dev_rs232_voice / app_board_net_cfg / pl_net / app_udp_broadcast）
 ```
+
+**静态存储与 DMA**
+
+- SRAM 存放队列体 `s_cq_queue_buf`（深度 3 × 1056B = 3168B）、控制块 `s_cq_queue_cb`（80B）、任务帧 `msg_buf`（1056B）和共用解析区 `s_cq_workspace`（1045B，见 B.5.2）。
+- 处理任务和定时任务的栈与 TCB 仍在 CCMRAM。搜索应答的 25B 静态缓冲保留在 SRAM，因 UDP 零拷贝发送只传指针，ETH DMA 无法访问 CCMRAM。
+- 各配置的链接实测见[内存占用账](../06_SRAM内部分数据迁移/04_current_memory_occupancy.md)。
 
 ### B.3.2 UDP 双端口模型（已确认）
 
@@ -221,7 +227,14 @@ CRC：多项式 `0x8408`，初值 `0xFFFF`，结果取反 —— 与 `crc16_xmod
 
 ### B.5.2 JSON 解析架构
 
-**cJSON + 静态命令分发表 + 类型安全提取宏**：
+**共用解析区的使用顺序**。仅处理任务串行调用 `cq_parse_frame`，解析不可重入。
+
+1. 将最多 1044B 的 JSON 帧复制到 `s_cq_workspace`，末尾补 NUL。
+2. `cJSON_Parse` 在 FreeRTOS 堆上建树，复制字符串并由树独占。建树成功后才可覆盖输入副本。
+3. 在 `cJSON_Delete` 前把命令所需文本从树复制回同一工作区。文本合计上限仍为 **1044B**，额外 1B 仅供输入结尾使用。
+4. 删树后，命令中的文本指针仅在下次解析前有效。处理任务同步执行本帧命令，不得跨帧保存指针。
+
+以下为早期命令分发表示意。现行解析器按 `s_cq_cmd_names` 查命令，返回 `cq_parsed_cmd_t` 后由处理任务调用 `cq_execute_cmd`。
 
 ```c
 typedef void (*cq_proto_cmd_fn_t)(const cJSON *root, channel_t *ch);
@@ -434,7 +447,7 @@ EIDE defineList）。关闭时心跳不计数、不渲染（`s_cq_sync_counter` 
 | Q19. screen 命令 | **仅记录不生效**。裸机 `cmd_BoardSet` 写 Flash 切模组的语义不迁移（STD 模组适配在 dev_display_1_2xx 中实现） |
 | Q20. text1 行号限制 | **ln4 仅字号 ≤24，ln5~7 仅 ≤16**，超限跳过该行（执行层判定）；行超出屏高跳过 |
 | Q21. full 颜色=3 | 协议文档说"白色"，红绿双基色屏无法物理显示纯白，**映射红绿全亮即黄** |
-| Q22. 队列/内存（新增） | 深度 3 / payload 1044 / msg 1052 / 静态 3156B + 任务帧缓冲 1052B + JSON/文本缓冲 1045+1044B，**全部置 CCMRAM**（SRAM 全协议构建仅余 ~1.9KB；CPU 独占访问无 DMA，安全） |
+| Q22. 队列/内存 | 静态队列、任务帧和共用解析区在 SRAM，任务栈与 TCB 在 CCMRAM。详见 B.3.1、B.5.2。 |
 | Q23. dev 构建 10011 二进制帧（2026-08-21 二次实态修正） | 全协议 dev 构建下 10011 口 12B 二进制帧**先经 LDI probe 探测**：CQ 12B 帧 len=00 00 00 02 且 CRC16-XMODEM 恰好通过 LDI 校验——**LDI probe 对 `data_len==2` 显式 FAKE 放行，CQ probe 认领该帧**（「LDI 先探测、FAKE 放行、CQ 收单」）。修复前 LDI 沿身份校验路径 SKIP 吞掉 CQ 搜索/重启帧（cfg_valid 下 data_len<18 → SKIP），CQ 12B 在 10011 无响应；原「CQ 帧 len 域全 0」表述与实态不符，已修订 app_cq_proto.c 头注释与 doc/05-01 §6 |
 | Q24. 业务端口 bug（新增，2026-08-21 修复） | dev 共存构建（LDI 编入）下 `_udp_cq_read_port()` 无条件读 Sector1 `net_cfg.port`，而 `ldi_ctx_init` 空/损坏扇区写回 LDI 出厂记录 port=9528 → CQ 业务口错绑 9528（UDP 20103 无响应、9528 反被 CQ 认领）。修复：`#ifdef PROTO_CHONGQING` 才读 Sector1（无效/0 回退 20103），`#else` 固定 20103；搜索应答 port 字段改报 `app_udp_cq_get_port()`。**2026-08-21 方案 B 二次修复（根除）**：Sector1.net_cfg 新增 `udp_port` 字段与 TCP 口彻底分离——CQ 构建改读 `udp_port`（setip 写入），`port` 恒为 TCP 业务口（LDI/IAP 生态）不再被 setip 污染。LDI 残留记录靠「擦 Sector1 出厂化」纪律清理（flash_all.sh 默认烧后即擦）。详见 B.11 |
 
@@ -445,7 +458,7 @@ EIDE defineList）。关闭时心跳不计数、不渲染（`s_cq_sync_counter` 
 1. **JSON 粘包/半包**：UDP 通常一包一帧，但仍按流式 probe 写（花括号深度扫描）。
 2. **花括号定界**：文本字段含 `}` 时同裸机脆弱；GBK 尾字节 0x5C（`\`）落入 JSON 字符串会被 cJSON 当转义符——已记录为已知限制。
 3. **亮度档位**：协议 0~15 vs 硬件 8 级，映射 `level/2+1`（上限 8）。
-4. **内存**：cJSON 树为 FreeRTOS 堆瞬时分配（钩子 pvPortMalloc/pvPortFree），帧长 ≤ 1044；队列/缓冲静态体置 CCMRAM（见 doc/06-04）。
+4. **内存**：cJSON 树通过 `pvPortMalloc` / `pvPortFree` 临时分配和释放。共用解析区的覆盖顺序和文本有效期见 B.5.2。
 5. **编码**：text1/voice1 的 t 字段为 GB2312 字节直通（FONT_ENC_GBK 渲染 / 语音板 GBK 直送），不转码。
 6. **TTS 串口波特率**：需与语音控制板硬件规格对齐。
 7. **text1 行号限制**：ln4 仅支持字号 ≤24，ln5~7 仅支持字号 ≤16；执行层判定超限跳过该行。
