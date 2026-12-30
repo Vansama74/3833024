@@ -15,29 +15,28 @@
 | 主体 | 宪法位置 | 现行 | 动作 |
 |------|----------|------|------|
 | ucHeap 36KB | SRAM `.bss` | **SRAM** | ✅ Phase A 已回退 |
-| 协议帧队列 | SRAM | SRAM | 维持 |
-| 协议 RB | SRAM | SRAM（provide **1536/768/768**） | 维持（05 已落地；尺寸以 05 为准） |
+| 协议帧队列 | 默认 SRAM | 重庆在 SRAM。部分 CPU 独占队列在 CCMRAM，见 §6 | 按协议和显示组合核算 |
+| 协议 RB | SRAM | 按逻辑通道分配，同一通道内共享 | 容量和绑定见[多协议架构](../05_协议模块多协议兼容优化/01_architecture.md) |
 
 ### ② CCM = 显存 / BSRR（性能路径）
 
 | 主体 | 宪法位置 | 现行 |
 |------|----------|------|
 | pixel_map / hub75_buff / g_bsrr / row_dst | CCM | CCM |
-| RTOS 任务栈 + TCB（静态分配，CPU 独占、无 DMA） | CCM（2026-09-17 追加） | CCM（23 个任务 + 空闲/定时器任务，共 27076B，见 [04 §8](./04_current_memory_occupancy.md)） |
+| RTOS 静态任务栈和 TCB（CPU 独占、无 DMA） | CCM（2026-09-17 追加） | 按选编核算，原迁移数字见 §6 |
 
 ### ③ CCM 预留大屏余量
 
-1-969 ≈38208B（58.3%）；堆回退后余 ≈26.7KB。  
-堆不得长期占 CCM。
+堆不得长期占 CCM。按实际拼屏和协议组合预留显存空间，见[占用账 §8.4.10](./04_current_memory_occupancy.md)。
 
 ---
 
-## §2 方向方向
+## §2 迁移方向
 
 1. **Phase A 回退**：✅ `configAPPLICATION_ALLOCATED_HEAP`→0；删 `freertos_heap_ccm.c`；`heap_4` static ucHeap → SRAM（现行 **36KB**）。  
 2. **显存留 CCM**：不翻案。  
 3. **RB 留 SRAM**：行为归 05；禁止再把调度 RB 迁回 CCM「给堆让位」。  
-4. **1-969 不是另案**：堆回退后自然容纳。
+4. **1-969** 按实际几何验证链接余量。
 
 配套瘦身：RTT Up 4KB→2KB（见 [05_migration_plan.md](./05_migration_plan.md)）。
 
@@ -51,8 +50,7 @@ ram_heap、RX_POOL、PBUF_POOL、ETH 描述符、UART RX DMA、`s_dma_bounce`；
 
 ### 构建隔离
 
-占用权威：EIDE Debug（**1-577 3×3**；exclude 1-260 / 1-969 / RLS / AH）→ [04](./04_current_memory_occupancy.md)。  
-Makefile（1-260 + RLS/AH 全编）数字不得与之混用。
+按 EIDE 目标、协议、显示和日期核算，见[占用账](./04_current_memory_occupancy.md)。原 1-577 3×3 样本仅用于历史对照。
 
 ---
 
@@ -63,7 +61,7 @@ Makefile（1-260 + RLS/AH 全编）数字不得与之混用。
 | ucHeap | **SRAM**（36KB） |
 | RB | **SRAM**（已到位） |
 | 显存 | **CCM** |
-| 帧队列 | **SRAM** |
+| 帧队列 | 默认 SRAM，已迁移的 CPU 独占队列按 §6 核算 |
 
 优先级：DMA 门禁 > 数据性质 > 性能。
 
@@ -71,7 +69,7 @@ Makefile（1-260 + RLS/AH 全编）数字不得与之混用。
 
 ## §5 长期验收（迁移完成后）
 
-- [x] EIDE 大屏链接成功（Phase A 验证口径 1-969；现行 1-577 3×3，CCM 同为 38208）；更新 04  
+- [x] Phase A 当时的 1-969 大屏链接通过。后续选编以 04 的对应行和本次链接结果为准。
 - [x] `ucHeap` 不在 `0x1000…`  
 - [ ] ETH/UART/字库冒烟  
 - [x] `xPortGetMinimumEverFreeHeapSize` 可读化（2026-09-17）：`[diag] heap … free/min` 随开机横幅与
@@ -96,8 +94,12 @@ Makefile（1-260 + RLS/AH 全编）数字不得与之混用。
   `0x20015c3c`）；迁移对象是**任务栈/TCB**（CPU 独占数据，非堆）。
 * §3「DMA/ETH 门禁」——任务栈从不交给 DMA，CCM 的非 DMA 可达性对它是无关属性。
 * §1② 的 CCM 判别标准从「显存/BSR」扩展为「**CPU 独占、且非 DMA/ETH 可达需求**」，
-  队列体（CQ/GZ_OL/YN_OL，2026-08-20/09-14/09-17 先例）与本轮任务栈同属此类。
+  仅由 CPU 访问的协议队列也可按选编预算放入 CCM。DMA 或 ETH 直接访问的数据仍受 §3 约束。
 
-**量化事实**：CCM 全片占用 `ALL/1_263 = 38332B / 65536B`（余 27204B）、
+**当前放置（2026-12-30）**　显示缓冲与扫描查表优先。1-577 的 `g_bsrr` 和 `_1_577_row_dst` 保留在 CCM。
+重庆的队列体、队列控制块、处理帧缓冲和解析工作区在 SRAM，两个任务的栈和 TCB 仍在 CCM。
+缅甸的队列体、控制块和处理帧缓冲在 CCM。实际占用见[04 §8.4.10](./04_current_memory_occupancy.md)。
+
+**2026-09-17 迁移时的历史数据**　CCM 全片占用 `ALL/1_263 = 38332B / 65536B`（余 27204B）、
 `CQ/1_263 = 36076B`（余 29460B）、`ALL/22_1665 = 39036B`（余 26500B）；
 SRAM 余量 `ALL = 2136B`（修复前 400B）、`CQ = 6408B`。**新增 CCM 占用前先看余量**。

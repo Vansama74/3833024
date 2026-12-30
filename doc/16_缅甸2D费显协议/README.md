@@ -1,62 +1,26 @@
 # 16 缅甸 2D 费显协议（车道灯开关量控制，RS232 定长 20 字节帧）
 
-> 〔2026-10-13〕本仓库 Makefile 已移除，构建仅 EIDE；本文中以 make 为入口的命令一律作废（历史记录），口径迁移见 doc/构建开关总表.md §7。
+**现行配方（2026-12-30）**　在 EIDE 唯一的 `Debug` 目标上按[构建开关总表 §7.2 第 5 条](../构建开关总表.md#分项选择与其他组合)选编。默认目标编云南信息，制作缅甸固件时需切换业务协议。
 
-> **⚠ 2026-10-13 用户裁决：`.analysis/` 目录已从仓库移除且禁止再建。** 本文中所有 `.analysis/**` 引用
-> （宿主脚本 / 推演与校验脚本 / 报告 / 抽取存档 / EIDE 备份）**一律作废、仅作历史线索保留**；对应文件
-> 需要时从 git 历史取回：`git show 069be96:<.analysis 下路径>`。下文脚本结果列为历史记录。
+- 编入 `ProtocolParser_Myanmar` 的两个源文件、缅甸厂测 `app_factory_test_mm.c`、`TrafficLight.c` 和三线后端 `DryNode.c`，保留 IAP 和显示基类。
+- 排除云南信息、RLS 等其他业务协议、标准厂测、`DefaultTL.c`、`DryContact2.c` 及全部显示模组驱动。移除 `PROTO_CHONGQING`。
+- 通信采用 RS232，DIP1 置 OFF，9600 8N1。现场测试帧见 §11，TEST 键交换箭头见 §13，上电红叉见 §14。
+- 缅甸协议通过 `dev_traffic_light_set()` 申请灯位。DryNode 负责引脚，TrafficLight 负责互锁及切换死区。默认高有效。
 
-> 协议文档：`/home/yystation/文档/创迪科技生产订单与技术资料/01 产品软件/产品协议文档/2D缅甸费显协议.doc`
-> （标题《缅甸费显》，3 页，末次保存 2026-04-02；**全文实读**，抽取存档
-> `.analysis/myanmar/doc_extract.txt`）。
-> 模块：`Application/Src/ProtocolParser_Myanmar/` + `Application/Inc/ProtocolParser_Myanmar/`
-> （前缀 `mm_` / 宏 `MM_`；全仓无既有 `mm_`/`MM_` 占用；与 doc/12_缅甸费显项目适配/README.md 未实施的旧缅甸方案
-> `app_md_*` **不复用、不混用**）。
-> 宿主推演：宿主推演（**158 用例通过 / 失败 0**——2026-10-13 全仓编译期断言清理后，原「定长 20 字节编译期断言」检查改为「契约注释存在 + 宿主侧复算」，净 +1；2026-09-29 代码瘦身轮复跑计数为 157；原 159 条中的 4 条 RTT 日志断言已改写为「无 SEGGER/RTT 残留」+「行为修复保留」两类，检查强度不降。含源码常量/引脚/极性/接管顺序断言 + §10 箭头落点交换语义 + §11 开机默认画面几何）。
-> EIDE 目标校验：宿主推演（**该脚本已随 `.analysis/` 于 2026-10-13 移除、不再可用**；
-> 其历史结论：**2026-10-08 改写为「结构不变量」口径**——不再断言「Debug 必须 = 某集合」（协议/显示模组编不编属可按需调整的选择，
-> `.eide/eide.yml` 是 GUI 地盘、外部不改），改为 I1~I8 八条结构不变量（显示驱动 ≤1 / 基类必编 / 出厂测试恰好 1 / `{` 帧族 ≤1（无
-> `STD_ALL_PROTO`）/ `PROTO_CHONGQING` ⇒ CQ 模块 / 私有 `-I` 齐备 / 工程宏）+ 当前集合信息输出；
-> 当时复跑 14/15（唯一失败 = Debug 的 I6：带 `PROTO_CHONGQING` 却排掉 CQ 模块，待用户在 GUI 二选一）——
-> **2026-10-13 target 重组后该 I6 遗留已清零**（Base/Debug 基线不定义 `PROTO_CHONGQING`、CQ 模块在排除表）；
-> 现行核对方式 = 按 I1~I8 清单人工核对 + 构建验证，见 `doc/构建开关总表.md` §7）。
-> 出厂测试：TEST 键切换 `0x0A` ⇄ `0x0B` 箭头落点（`mm_arrow_map_toggle()`）+ 缅甸版出厂测试文件
-> `Application/Src/app_factory_test_mm.c`（与标准版**二选一编译**，`FACTORY=STD|MM`）——见 **§13**。
-
-> ⚠ **2026-09-29 代码瘦身轮：RTT 调试输出已整体移除**——本文件所有 `[mm]` / `[disp]` / `[diag]`
-> 日志样例、`MM_RTT_DIAG` 门控与「按 RTT 判读」的现场步骤**不再可用**（`Application/Inc/app_diag.h`、
-> 各 `*_RTT_DIAG` 与全部 SEGGER RTT 打印已删除）。**RTT 底层已恢复**（2026-09-29 第二轮：
-> `Middlewares/Third_Party/SEGGER_RTT/` 三源文件 + `Platform/Src/pl_rtt.c` 在编译清单内、`hw_pl_initcall`
-> 注册恢复；**业务代码零 RTT API 调用**，自研诊断设施保持删除）——要临时打点直接加 `SEGGER_RTT_printf(0, …)`。
-> 现场判读仍靠：万用表/灯板实况（干接点）、调试器断点（`s_mm_lamp_state` / `g_tcp_server_connected`
-> 等原 `volatile` 观察量已于 2026-10-13 裁决清理）、IAP 0x03 版本号与 `arm-none-eabi-size -A`。以下含 RTT 字样的段落**保留为历史记录**。
-> 构建基线：`.analysis/cleanup_20260929/report.md`（第一轮）/ `round2_report.md`（第二轮）；
-> **现行**（第二轮，本模块相关段尺寸）`FACTORY=MM` = text **166216** / rodata **195664** / bss 124504。
-
-**状态**：`[解析层已落地]` `[干接点输出层已落地 = PE12/PE11/PE10 高有效推挽（2026-09-28 现场实测翻转极性），2026-09-24 用户裁决]`
-`[Makefile PROTO=ALL/CQ DISP=1_263 链接通过 · 零新增告警]` `[宿主推演 158/158]`
-**`[TEST 键箭头落点切换 + 缅甸版出厂测试已落地（FACTORY=MM，2026-09-28）]`**
-**`[Myanmar target 已于 2026-10-13 按用户裁决整块删除——缅甸固件改按 doc/构建开关总表.md §7.2 第 5 条在 EIDE GUI 点选组出（源码与厂测文件均未变）；原目标结构与内存账见 §9（历史），基线口径见「现状」条]`**
-
-> **〔现状 2026-12-30〕**：`Myanmar`、`Base`、`Release` target 均已删除，当前 EIDE 仅保留 `Debug`。
-> 默认 Debug 选编集合以 `.eide/eide.yml` 为准，当前仓库有 8 个显示驱动文件和 15 个协议解析目录，缅甸固件仍按
-> `doc/构建开关总表.md` §7.2 第 5 条在 GUI 点选，不能把历史 Base/Debug 双 target 口径当作当前配置。**缅甸固件配方 = 取消排除 `ProtocolParser_Myanmar` +
-> 取消排除缅甸专用厂测 `app_factory_test_mm.c`，排除标准厂测 `app_factory_test.c`、RLS、`DefaultTL.c` 和 `DryContact2.c`，
-> 编入 `TrafficLight.c` 与 `DryNode.c`。不编任何显示驱动，不定义 `PROTO_CHONGQING`。缅甸协议通过
-> `dev_traffic_light_set()` 调用 DryNode。灯控选编见[构建开关总表 §7.5](../构建开关总表.md#75-车道灯与黄闪)。
+协议依据为《2D缅甸费显协议》及现场命令约定。本文涉及 `mm_` 模块，与 doc/12 的 `app_md_*` 适配方案分开。
+2026 年 9 至 10 月的目标、脚本、指令和诊断输出仅供追溯。构建只用 EIDE，仓库已移除旧构建入口和 `.analysis/`，业务层不再输出 RTT。
 
 ---
 
-## 1. 需求（用户原话要点）
+## 1. 功能范围
 
 1. 新建缅甸费显协议解析模块，**只使用 RS232 通信**（`CH_ID_RS232`），**默认 9600 波特率**。
 2. **只解析车道灯控制指令**：
    - `90 01` 红灯开 / `90 00` 红灯关
    - `0a 01` 左下箭头灯开 / `0a 00` 左下箭头灯关
    - `0b 01` 右下箭头灯开 / `0b 00` 右下箭头灯关
-3. 缅甸协议**独占 S1/S2/S3**，逐灯开关，不经过通用车道灯后端。TEST 键只互换两支箭头的命令落点（见 §13）。
-   默认映射为**红灯 = S1、左下箭头 = S2、右下箭头 = S3**。
-4. 「有问题随时提出来」——查不清的不猜，写进 §8 交用户拍板。
+3. DryNode 独占 S1/S2/S3。红灯、左下箭头、右下箭头分别对应 S1、S2、S3，同时最多亮一盏。
+4. TEST 键只互换后续两支箭头命令的落点，红灯不变，重启后恢复默认映射。
 
 ---
 
@@ -118,7 +82,7 @@
 **应答**：文档**未定义任何应答**（无查询命令、无回执约定）→ 本模块**不回任何应答**。
 **帧切分依据**：定长 20 字节 + 起始码/地址双重判别（无长度字段、无校验）。
 
-### 2.4 同源 8051 固件交叉核对（`/home/yystation/Program/3218008/MianDian_Fee`）
+### 2.4 同源 8051 固件交叉核对（3218008，MianDian_Fee）
 
 该目录是缅甸费显上一代 8051 主板的**原始源码**（`C51_UART.C` / `main.c` / `PORT.H`），
 与本文档帧结构一致，可作旁证：
@@ -135,7 +99,7 @@
 
 ---
 
-## 3. 命令 → 灯位 → 干接点映射（本实现，2026-09-24 用户裁决落地；2026-09-28 现场实测修正极性）
+## 3. 命令、灯位和干接点的默认映射
 
 | 命令字 | DATA0 | 灯位（用户口径） | 干接点 | MCU 引脚 | 本模块动作 |
 |---|---|---|---|---|---|
@@ -143,27 +107,10 @@
 | `0x0A` | `0x01` / `0x00` | 左下箭头灯 | **S2** | **PE11** | 同上 |
 | `0x0B` | `0x01` / `0x00` | 右下箭头灯 | **S3** | **PE10** | 同上 |
 
-- 电气口径（2026-09-28 现场实测修正）：**推挽输出**（无上下拉、低速档）、**高电平有效**
-  （点亮 = 输出**高** / 熄灭 = 输出**低**；3.3V = 点亮，证据见 §4.1）、
-  **上电/复位默认显示红叉 = 红灯 S1/PE12 点亮（输出高）、两个绿箭头熄灭**（**2026-09-29 用户需求**，
-  取代 2026-09-24 的「三路全灭」；协议帧到达后照常按帧驱动：红灯可被 `0x90 00` 关掉）、
-  关灯 = **断开**（非脉冲）。
-- 映射表 + 动作函数是**同一个改动点**：`Application/Src/ProtocolParser_Myanmar/app_mm_proto_cmd.c`
-  的 `s_mm_lamp_map[MM_LAMP_COUNT]`（`contact/lamp_name/port/pin/active_low`）+ `_mm_drive()`。
-  改脚位/电平/驱动方式**只改这一处**（Platform 侧接口不变）。
-- **上电初始化顺序（无毛刺）**：`DryNode.c` 在 `hw_dev_initcall` 阶段完成 PE12/PE11/PE10 的 EXTI 摘除、
-  推挽接管和默认红灯输出。`mm_apply_init()` 只在 `sw_app_initcall` 复位箭头落点交换状态，协议任务随后通过
-  `dev_traffic_light_set()` 调用 DryNode；引脚和极性不在 Application 层重复实现。
-- **箭头落点可运行时交换（2026-09-28 新增，出厂测试用）**：`mm_arrow_map_toggle()` 把
-  `0x0A` / `0x0B` 两条命令的**干接点落点**互换（`0x0A`→右下 / `0x0B`→左下），再调一次还原；
-  **红灯 `0x90` 不受影响**、**开机回默认态**。上表是**默认态**的映射；交换态的完整语义、
-  RTT 日志样例、消费者（TEST 键出厂测试）与 Makefile/EIDE 选择方式见 **§13**。
-- **分层纪律**：Application 层只调用 `dev_traffic_light_set()`；GPIO、EXTI、极性、互锁和切换死区由
-  `Device/TrafficLight/DryNode.c` 与 `TrafficLight.c` 负责。
-- 诊断（`MM_RTT_DIAG`，默认跟随 `APP_DIAG_BANNER`）：**每帧**打一行
-  `[mm] S1 (红灯) <- ON(开灯) => PE12 HIGH (高有效:高=点亮)`（重复同值命令也打印 ——
-  现场判「帧到了没有 / 输出动了没有」的第一现场证据；文案随映射表极性和电平自动分支）；
-  上电接管完成另打一行摘要。
+- `mm_execute_cmd()` 先按 TEST 键状态转换箭头方向，再由 `_mm_tl_lamp()` 映射到 `DEV_TL_RED`、`DEV_TL_ARROW_LEFT` 或 `DEV_TL_ARROW_RIGHT`。开、关命令都经过此次转换。
+- 点亮另一灯位时先全灭，留足 10 ms 死区，再点亮目标。重复开同一盏灯不触发切换。关灯只清除指定灯位，关掉当前灯后保持全灭。紧接着开灯仍需补足剩余死区。
+- 表中电平按高有效板填写。引脚表在 `Device/TrafficLight/DryNode.c`，极性由 `tl_dry_priv.h` 的 `DEV_TL_DRY_ACTIVE_LOW` 控制。低有效板设为 1，逻辑灯位不变，实际输出电平反转。
+- 上电默认亮红灯。启动顺序见 §4，互锁实现见[通行灯抽象与实现](../02_LDI协议与外设接口/通行灯抽象与实现.md)。
 
 ---
 
@@ -184,15 +131,8 @@
 | **S2** | 左下箭头灯（`0x0A`） | **PE11** | 同上 | 同上 | 灭（输出低） | 断开 |
 | **S3** | 右下箭头灯（`0x0B`） | **PE10** | 同上 | 同上 | 灭（输出低） | 断开 |
 
-- **上电默认显示红叉（2026-09-29 用户需求）**：三路接管完成后 **红灯 S1/PE12 点亮**（= 车道关闭态，
-  安全默认）、两个绿箭头熄灭；**取代** 2026-09-24 沿用的同源 8051（`MianDian_Fee`，
-  `C1=C2=C3=0`）「三路全灭」语义。协议帧到达后照常按帧驱动（红灯可被 `0x90 00` 关掉）。
-  实现 = `mm_apply_init()` 末尾一句 `mm_apply_lamp(MM_LAMP_RED, true)`（唯一动作点，不新增电平硬编码），
-  详细语义与备选见 §14。
-- **单一改动点**：`app_mm_proto_cmd.c` 的 `s_mm_lamp_map`（`port/pin/active_low`）+ `_mm_drive()`；
-  本轮就是「只改这一处」的实例（三条 `active_low` 由 `true` 改 `false`，驱动/接管代码零改动）。
-- Platform 增量（Application 层不碰 HAL）：`pl_gpio_config_output()`（推挽输出）、
-  `pl_gpio_release_exti()`（按线摘 EXTI）；驱动电平仍用既有 `pl_gpio_write()`。
+- `hw_dev_initcall` 执行 `_dry_node_init()`，先调用 `tl_dry_prepare()`，然后由 `dev_traffic_light_register()` 点亮红灯。
+- `sw_dev_initcall` 创建带优先级继承的静态互斥锁。`sw_app_initcall` 中的 `mm_apply_init()` 只复位箭头交换标志。协议任务随后按帧切灯。
 
 ### 4.2 EXTI 接管与安全论证（阶段二核心，逐条可复核）
 
@@ -210,35 +150,16 @@ EXTI 线 10/11/12 汇入 `EXTI15_10_IRQn`；`Device/IO/dev_key.c` 注册回调�
    `EXTI->IMR &= ~line`（中断屏蔽）/ `EXTI->EMR &= ~line`（事件）/ `EXTI->RTSR &= ~line` 与
    `EXTI->FTSR &= ~line`（双边沿）/ `EXTI->PR = line`（**写 1 清挂起**；`rc_w1`）/
    `SYSCFG->EXTICR[pin >> 2]` 仅在「该线当前映射到本端口」时清 4 位（避免误清同号其它端口线）。
-3. **为什么不影响 TEST 键与其它线**：
-   - **不调用 `HAL_NVIC_DisableIRQ()`**（一刀切会连带杀掉整条 `EXTI15_10_IRQn` 上的其它线）；
-     源码断言：全工程 `.c` 中无 `HAL_NVIC_DisableIRQ` 调用（宿主脚本 `mm_frame_sim.py` 校验）。
-   - TEST 键 **PD8 走 `EXTI9_5`**，与本次操作无关；PE7/PE8（DIP1/DIP2）是纯轮询输入、本来不占 EXTI；
-     操作对象只有 EXTI 线 10/11/12 三条，**其它 EXTI 线与 NVIC 使能位逐位不变**。
-   - 操作顺序（无毛刺）：① 先写 ODR = 灭电平（**高有效 ⇒ 低**，由映射表推导；引脚仍输入 +
-     上拉，写 ODR 不驱动引脚）→ ② 摘 EXTI → ③ 切推挽输出（此刻起真正驱动，电平 = 第 ① 步的
-     「灭」= 低）→ ④ 三路全灭落定后**点亮红灯**（上电默认红叉，2026-09-29 新增；
-     `mm_apply_lamp(MM_LAMP_RED, true)`）—— 接管阶段仍无毛刺：点亮发生在引脚已切成输出之后，
-     是「稳定的低 → 稳定的高」，不存在竞争窗口。
-   - **步骤 ① 之前的窗口**（复位 → `mm_proto_init`）：三脚仍是 CubeMX 的输入 + 内部上拉
-     （`Core/Src/gpio.c`），高有效口径下外部呈**弱高**（是否足以点亮取决于灯板输入阻抗）——
-     属**现场观察项**（若现场发现复位瞬间有可见闪亮，可把这三脚的 CubeMX 上拉改下拉或把接管
-     提前到 hw_initcall；本轮不做，见 §4.3 与 §8）。
-4. **上机抽查**（本轮已做的静态核对）：`objdump -d` 显示 `mm_apply_init` 的循环体依次调用
-   `pl_gpio_write`（`_mm_drive` 内联）→ `pl_gpio_release_exti` → `pl_gpio_config_output`；
-   `pl_gpio_release_exti` 反汇编中 `0x40013c00`（EXTI）偏移 0/4/8/0xC 为 BIC 清位、偏移 0x14（PR）
-   为写 1，`0x40023800+0x44`（RCC_APB2ENR）置 `0x4000`（SYSCFGEN），`0x40013808`（SYSCFG EXTICR）
-   按端口比较后清 4 位。
+3. `tl_dry_prepare()` 先向三路预写灭电平，再逐线释放 EXTI，最后逐线切换到推挽输出。接管只涉及 PE12、PE11、PE10，不关闭共享的 NVIC 中断。TEST 键使用 PD8。
+4. 从复位到 DryNode 接管之前，三脚曾由 `MX_GPIO_Init()` 配为上拉输入。复位瞬间是否闪亮还受外部灯板影响，需观察实际波形。
 
 ### 4.3 副作用与冲突后果（**预期行为**，非缺陷）
 
 | 项 | 后果 | 处理 |
 |---|---|---|
-| **SW1/SW2/SW3 输入语义失效** | EXTI 不再触发（IMR 已按线清）；`dev_key_get_state()` 是**直读 GPIO**（`_exti_get_state = !pl_gpio_read`，低=「闭合」），仍能返回电平，但读的是**本板自己驱动的电平** | 已文档化（**高有效口径，2026-09-28 起**）：**灯灭（输出低）→ 对应 SW 位读为「闭合」**；**某灯点亮（输出高）→ 该 SW 位读为「未闭合」**。**上电默认（红叉亮，2026-09-29 起）= SW1（PE12 高）读「未闭合」、SW2/SW3（PE11/PE10 低）读「闭合」** |
-| **RLS 干接点轮询受影响** | `app_rls_cmd.c` 的 `rls_dry_contact_poll` 在 `PROTO=ALL` 同编构建下据 SW1/SW2/SW3 渲染「ETC 专用 / ETC 人工 / 车道关闭」（优先级 车道关闭 > ETC专用 > ETC/人工）。**上电默认态（红叉亮）= SW3「车道关闭」（PE10 低 = 闭合）命中 ⇒ 约 2 个轮询拍（~200ms）后 RLS 持续渲染红字「车道关闭」**（与 2026-09-28 全灭态结论一致——全灭态三位全闭合，同样命中「车道关闭」优先级） | **缅甸固件必须排除 RLS**。历史 `PROTO=ALL` 开发构建下该现象为**已知预期**；渲染互斥保证不撕裂画面（RLS 后续 bitmap 帧可正常覆盖） |
-| `dev_key` 的 EXTI 回调注册残留 | `pl_exti_register_cb` 条目仍在，但该线不再产生中断 | 无害（不动 Platform 代码，避免影响其它构建） |
-| `MX_GPIO_Init` 的 CubeMX 生成配置 | 上电仍先配成输入 + 上拉，运行到 `mm_proto_init` 时被本模块改配置 | 与 CubeMX 再生成**无冲突**（不在生成区改代码） |
-| 上电窗口（复位 → `mm_proto_init`） | 三脚是输入 + 内部上拉 ⇒ **高有效口径下外部呈弱高**（旧极性下该窗口恰为「灭」，现可能被灯板判为「亮」——是否可见取决于灯板输入阻抗）；同时 RLS 在该窗口读「未闭合」 | 已记录为**现场观察项**；若现场发现复位瞬间可见闪亮，可将这三脚 CubeMX 上拉改下拉或把接管提前到 `hw_initcall`（本轮不做）。量产排除 RLS 后无 RLS 误判问题 |
+| SW1/SW2/SW3 | 已改作输出，读回值受本板输出电平影响 | 不能继续当干接点输入 |
+| RLS | 轮询同组端子会误判 | 缅甸配方排除 RLS |
+| TEST 键 | 独立于三路干接点 | 保留缅甸厂测，见 §13 |
 
 ### 4.4 历史调查（阶段一存档：为什么当时判「未查清」）
 
@@ -264,7 +185,7 @@ RS232 槽（USART3）既有协议首字节：`0x0A`（四川 ETC）/ `0x5A`（�
 `0x7B`（`{` 族：青海/山东/贵州/云南/四川 MTC/云南治超）/ **`0xFF`（四川治超 SC_OL）**。
 本协议首字节 = **`0xFF`**，与**四川治超首字节重叠**（RLS 亦为 `0xFF`，但只绑 RS485，不同槽）。
 
-四层判别链（**实测推演见 `mm_frame_sim.py` §6**）：
+四层判别如下。
 
 | # | 事实 | 后果 |
 |---|---|---|
@@ -298,7 +219,7 @@ RS232 槽（USART3）既有协议首字节：`0x0A`（四川 ETC）/ `0x5A`（�
   为免「上位机真填 XOR → 整帧全拒」，判别只用到 `byte[15..18]`（4 字节），**末字节 [19] 不参与**
   （`MM_TAIL_SIG_LEN = MM_TAIL_LEN - 1`）。
 - `*total_len` 只在 SKIP / READY 分支写出（doc/05_协议模块多协议兼容优化/01_architecture.md §3.2 规则 3）。
-- 队列：深度 **3**，`MM_MSG_SIZE = sizeof(frame_msg_t) + 20`；队列体 + cb + 任务帧缓冲**置 CCMRAM**。
+- 队列深度为 3。每项由 12 B 帧头和 20 B 载荷组成，队列体共 96 B，另有 32 B 任务帧缓冲。两者与队列控制块均在 CCMRAM。
 
 ---
 
@@ -310,13 +231,12 @@ RS232 槽（USART3）既有协议首字节：`0x0A`（四川 ETC）/ `0x5A`（�
 |---|---|
 | `Application/Inc/ProtocolParser_Myanmar/app_mm_proto.h` | 帧常量（定长 20B 契约注释）、命令/灯位枚举、解析结果、API、**干接点契约（PE12/PE11/PE10 高有效，2026-09-28 现场实测）** 说明 |
 | `Application/Src/ProtocolParser_Myanmar/app_mm_proto.c` | **注册次序（as-built）**：DryNode 先在 hw initcall 接管干接点 → acquire RS232 槽 → `app_proto_register`（probe）→ `app_proto_bind_channel(CH_ID_RS232)` → 注册开机默认画面 → `mm_apply_init()` 复位箭头映射 → 建静态队列 → `app_proto_set_frame_queue` + 建处理任务（栈/TCB 静态落 CCMRAM） |
-| `Application/Src/ProtocolParser_Myanmar/app_mm_proto_cmd.c` | 帧解析（纯函数）+ **干接点输出单一映射点**（`s_mm_lamp_map` + `_mm_drive`）+ 上电接管与**默认红叉**（2026-09-29，见 §14.2）+ **0x0A⇄0x0B 箭头落点运行时交换**（`mm_arrow_map_toggle()` / `_mm_effective_lamp()`，见 §13） |
+| `Application/Src/ProtocolParser_Myanmar/app_mm_proto_cmd.c` | 解析命令、交换箭头、调用 `dev_traffic_light_set()` |
+| `Device/TrafficLight/TrafficLight.c` | 灯位互斥、加锁、关断计时和状态快照 |
+| `Device/TrafficLight/DryNode.c`、`tl_dry_priv.h` | PE12/PE11/PE10、极性、按线释放 EXTI 和推挽输出 |
 | `Application/Src/app_factory_test_mm.c` | **2026-09-28 起**：缅甸版出厂测试（TEST 键切换箭头落点；与标准版 `app_factory_test.c` **二选一编译**，见 §13）。不引用任何显示 API（无显示构建安全）；栈/TCB 静态落 CCMRAM（256 words，同标准版） |
 | `Platform/Inc/pl_gpio.h` · `Platform/Src/pl_gpio.c` | **本轮增量**：`pl_gpio_config_output()`（推挽输出）+ `pl_gpio_release_exti()`（按线摘 EXTI） |
-| `Makefile`（**已于 2026-10-13 移除，本行仅作历史**） | `-I Application/Inc/ProtocolParser_Myanmar` + 两个 `.c`（`SRC_APPLICATION` 末尾，Anhui 之后）；**本轮增量**：`FACTORY ?= STD`（`STD`/`MM` 二选一，非法值 `$(error)`；开关值进 `.build_stamp`；`SRC_FACTORY_TEST` 决定收录标准版还是缅甸版） |
-| `.eide/eide.yml` | **2026-09-28 本轮增量（历史；2026-10-13 target 重组后口径见 §9 顶部「现状」条）**：`files` 收录 `app_factory_test_mm.c`；Debug / Myanmar 目标 `excludeList` 增 `<virtual_root>/Application/app_factory_test.c`（= 编缅甸版、排标准版，恰好一个；见 §13.3）；缅甸模块两文件收录与 `targets.Myanmar`〔已删〕同前 |
-| 宿主推演（**已随 `.analysis` 移除**，结果列为历史记录） | 宿主 probe/parse 推演 + 源码断言（**当时 158/158**——2026-10-13 编译期断言清理后原断言存在性检查改「契约注释 + 宿主复算」，净 +1；此前瘦身轮删除 RTT 断言后由 159 收敛为 157，见 `.analysis/cleanup_20260929/report.md`；含引脚/极性/上电默认态/接管顺序/EXTI 纪律 + **§10 箭头落点交换语义与不变量** + **§11 开机默认画面「红色叉（×）」几何与源码断言** + Makefile `FACTORY` / 缅甸版出厂测试文件断言；**2026-09-28 起期望值 = 高有效**，**2026-09-29 起上电默认 = 红叉亮**） |
-| 宿主推演（**已随 `.analysis` 移除**） | **EIDE 目标校验（结构不变量口径）+ 编译集/CCM 预算**（**2026-10-08 改写**：只校验 I1~I8 结构不变量 + 输出当前集合；不再锁「Debug 必须 = 某集合」；`.eide/eide.yml` 只读不改）。**现行 14/15：唯一失败 = Debug 的 I6（`PROTO_CHONGQING` 定义但 CQ 模块未编入 = C3 混编，待用户在 GUI 二选一）**；另有与 `build/<target>/builder.params` 的对拍（差异只报信息）与 `--emit-make [--target T]`（生成等价口径，无显示时 `SRC_DISPLAY` 置空） |
+| `.eide/eide.yml` | `Debug` 的文件清单与选编，见 §9 |
 
 ### 7.2 接入清单（对照 doc/08_协议模块接入规则/04_接入检查清单.md）
 
@@ -327,9 +247,7 @@ RS232 槽（USART3）既有协议首字节：`0x0A`（四川 ETC）/ `0x5A`（�
 - [x] 任务栈 256 words、优先级 `osPriorityNormal`、栈/TCB 走 `pl_task_static.h`（CCMRAM）
 - [x] **未绑** `CH_ID_RS232_1`（USART6 语音 TX 专用）、未绑 RS485/网口
 - [x] **干接点真实驱动**（PE12/PE11/PE10 **高有效**推挽、**上电默认显示红叉 = 红灯 S1/PE12 点亮（2026-09-29 起，取代「上电全灭」）**、按线摘 EXTI；见 §4/§14）
-- [x] 〔历史（make 时代）〕`make -j8`（`PROTO=ALL` / `PROTO=CQ`）零新增告警（仍 3 条既有 HAL）——**2026-10-13 起等价判据 = EIDE 全量重建零新增告警**
-- [x] doc/05_协议模块多协议兼容优化/01_architecture.md（§3.3 / §4.1 / §6 变更记录）、doc/06_SRAM内部分数据迁移/04_current_memory_occupancy.md、doc/PROJECT_MANUAL.md、本文件 已更新
-- [x] **EIDE 已收录**：〔2026-10-13 更新〕原独立 `targets.Myanmar`（阶段三口径 =「无显示驱动 + 无 `PROTO_CHONGQING`」，配套无显示构建的运行时守卫见 §10）**已于 2026-10-13 删除**；**缅甸固件改按 `doc/构建开关总表.md` §7.2 第 5 条在 GUI 点选组出**（取消排除本模块 + 只选缅甸版厂测 + 排除 RLS 和全部车道灯后端 + 不编显示驱动 + 不定义 `PROTO_CHONGQING`）。〔历史〕2026-09-28~2026-10-13 期间 Debug 曾「编入本模块、排除 LDI + 四川 ETC/MTC/治超」（见 §9.1，已作废）
+- [x] EIDE 临时配方编入缅甸协议、缅甸厂测和 DryNode，默认配置已恢复。实板验证按 §11、§13.4 另行进行。
 
 ### 7.3 波特率（默认 9600 的落地方式）
 
@@ -352,22 +270,20 @@ RS232 槽（USART3）既有协议首字节：`0x0A`（四川 ETC）/ `0x5A`（�
 | **Q3** | `0x0B`（右下箭头）在协议文档中**不存在**（文档只到 `0x0A`）；`0x0A` 文档标题写「红色车道灯」、注文写「绿色车道灯」。**请提供 0x0B 的出处** | 本实现按用户口径实现 `0x0B`（`doc_extract.txt` 已确认原文无 `0x0B`）。若 `0x0B` 是笔误，删一条命令即可 |
 | **Q4** | 结束码 5 字节现场实际取值？（文档 `00 00 00 00 00`，同源 8051 末字节为 XOR 但从不比对） | 本实现**不校验**结束码取值（只把 `[15..18]` 当正签名用于 SKIP 分支）。若现场确认恒为 `00×5`，可收紧为全 5 字节校验 |
 | **Q5** | 「默认 9600」是否需要**脱离 DIP1** 强约束（即 DIP1 置 ON 时本模块仍 9600）？ | 当前 = 不改波特率逻辑，靠 **DIP1 置 OFF** 落地（§7.3）。若需强约束，需新增端口级波特率覆写机制（影响 RS485 或需拆分端口配置） |
-| **Q6** | 是否需要在**缅甸量产构建**里同时保留四川治超（SC_OL）/ 四川 ETC / 四川 MTC / LDI / IAP？ | ✅ **2026-09-24 用户裁决（第三阶段）：保留 —— 协议编译集保持「继承 Debug 全集」**，一行不裁。理由：四者首字节 `0xFF` 的共存已做到双向不误吞（§5，宿主推演 §6 覆盖），此为当时的帧识别结论，当前选编仍须遵守 §5 的引脚独占要求；如将来要更小的量产集，在 GUI 里把对应协议目录加进排除表即可（一行一处；原 `targets.Myanmar.excludeList` 已随该 target 于 2026-10-13 删除，同义操作见 `doc/构建开关总表.md` §7.2） |
+| **Q6** | 缅甸配方保留哪些协议？ | 保留 IAP，业务协议只选缅甸。旧目标曾继承其他协议，当前 GUI 配方见 §9。 |
 | **Q7** | 是否需要**报警灯控制**（`0x80` bit2 黄闪）与**亮度**（`0x40`）？ | 本次按用户需求**只做三个车道灯**；文档的 `0x80`/`0x40`/`0x10` 目前整帧 SKIP（不动作）。2026-WS002 变更通知明确要求「增加报警灯的外围控制命令」→ 很可能是后续需求 |
 | **Q8** | **EIDE 显示模组口径**：`targets.Myanmar` 是否要编显示驱动？ | ✅ **2026-09-24 用户裁决（第三阶段）：不带显示驱动** —— 〔当时〕`targets.Myanmar.excludeList` 排除 `Device/Display/` 下**全部** `dev_display_*.c`（含当时编入的 `dev_display_1_969.c` 与全部备用模组 p20/1_263/1_260/22_1703/22_1665/1_577）；基类 `dev_display.c` **保留**（注册表 / 守卫 / 通用像素 API 宿主）。**代价与防护**：无显示时全部渲染路径必须能安全跳过 —— 本阶段补齐运行时 NULL 守卫，见 **§10**。实测（等价口径 `CONFIG=EIDEMyanmarNoDisp`）：`.ccmram **16084B**`（余 49452B）、链接通过、`Device/Display/` 下只编 `dev_display.c`（`nm` 无任何模组驱动符号）。**〔2026-10-13：该 target 已删除，同义口径 = 点选时不取消排除任何显示驱动，见 `doc/构建开关总表.md` §7.2 第 5 条〕** |
 | **Q9** | **EIDE `defineList` 仍沿用 Debug 的 `PROTO_CHONGQING`**（⇒ 该目标默认网络配置走 CQ 口径 IP 192.168.1.5 / TCP 9528 / udp_port 20103），但**目标内不编 CQ 协议**（CQ 目录在排除表内）。缅甸是否需要自己的网络默认口径？ | ✅ **2026-09-24 用户裁决（第三阶段）：去掉 `PROTO_CHONGQING`** —— 〔当时〕`targets.Myanmar.cppPreprocessAttrs.defineList` 为 `USE_HAL_DRIVER` / `STM32F407xx`（= Debug 去掉该宏），网络默认回落 **dev 口径**（192.168.114.200 / 网关 .1 / TCP 9528 / CQ 业务口固定 20103）；缅甸不用网络，此改动只影响默认 IP 文本与端口绑定对象。**〔2026-10-13：该 target 已删除；Base/Debug 基线本身就不定义 `PROTO_CHONGQING`，点选缅甸固件时保持基线 defineList 即同义〕** |
 
 ---
 
-## 9. EIDE 独立缅甸目标〔**已于 2026-10-13 按用户裁决整块删除**〕（阶段二落地、阶段三改口径）与内存账
+## 9. EIDE 选编与内存
 
-> **⚠ 现状（2026-10-13）**：`Myanmar` target 已删除（175 行），**需要缅甸固件时改按 GUI 点选现场组出**：
-> 取消排除 `ProtocolParser_Myanmar`（两文件）+ 取消排除 `app_factory_test_mm.c` 并排除
-> `app_factory_test.c`（两文件同名符号，必须恰好一个）+ 排除 RLS 和全部车道灯后端 + **不编任何显示驱动** +
-> **不定义 `PROTO_CHONGQING`**（Base/Debug 基线本来就没有）；配方见 `doc/构建开关总表.md` §7.2 第 5 条。
-> 同轮 `Debug` 也已清成基线（排缅甸、排 LDI/四川三、编标准厂测）。**本节下方内容为 `targets.Myanmar`
-> 存在期间的目标结构与内存账（历史）**——除标注「现状」者外一律按历史理解；**内存数字仅对
-> 各自标注的口径/日期成立**。
+按本文开头的清单在 `Debug` 下选编，执行 Reload Project 和 Rebuild。核对实际源文件列表，特别是 `DryNode.c`。公共接口可在无后端配置中链接，链接成功本身无法证明三个灯位均有驱动。
+
+2026-12-30，Project_STD 的缅甸无显示配方编译 199 个 C 文件。链接占用 SRAM 112,104 B、CCMRAM 10,544 B、Flash 235,232 B。该结果只反映当次选编，实板测试另见 §11。
+
+下列 §9.1 至 §9.3 保留旧目标的历史记录。旧路径、命令和尺寸不适用于当前构建。
 
 ### 9.1 目标结构（`.eide/eide.yml`）（历史）
 
@@ -448,16 +364,7 @@ fatal error: app_mm_proto.h: No such file or directory`（两个缅甸文件都�
 - 修复后 EIDE 重新生成 `builder.params`：`sourceList` **206 条（无缅甸、含 LDI+四川三）**、
   `incDirs` **34 条（含缅甸）**；`check_eide_targets.py`（已按新口径更新两条 incList 断言）
   **35/35 全绿**（含与 params 逐条对拍）；`check_eide_command.sh` 20/20。
-- **EIDE 实机构建通过**（终端日志 16：`rebuild mode 206 文件` → 链接 RAM 91.72% / CCMRAM 80.83% /
-  FLASH 33.66% → `build successfully`，退出码 0）；用 `TMPDIR=/home/yystation/tmp-mm
-  DOTNET_ROLL_FORWARD=LatestMajor dotnet <eide>/unify_builder.dll -p build/Debug/builder.params --rebuild`
-  亲手复跑，结果同尺寸同退出码；产物 `nm` 缅甸符号 0、LDI 符号在。
-- 手工编译一正一反：Myanmar 口径（+缅甸 incDir、无 `PROTO_CHONGQING`）两文件**编过**；
-  原报错用**修复前 incDirs（33 条）**可逐字复现 ⇒ 根因确认为「缺 `-I`」。
-- `TMPDIR=/home/yystation/tmp-mm make -B -j8`（默认 `PROTO=ALL`/`DISP=1_263`）：
-  `Build complete`、rc=0、`0 error / 3 warning`（全部为 HAL `stm32f4xx_hal_flash_ex.c` 既有
-  `-Wunused-parameter`）⇒ make 路径未受影响。**注**：make 与 EIDE 共用 `build/Debug/` 产物，
-  本轮跑完 make 后已把 EIDE 产物整目录恢复，避免口径混淆（纪律见 doc/PROJECT_MANUAL.md「构建卫生」）。
+- 当时 EIDE 重建 206 个文件，链接成功。复核确认旧报错由缺少缅甸模块的头文件搜索路径导致。
 
 ### 9.2 编译集（实证，非推测；**以下均为 `targets.Myanmar` / 旧 Debug 存在期间的口径，2026-10-13 起为历史**）
 
@@ -491,13 +398,7 @@ EIDE 子集的固定 CCM 消费者 = **13644B**（静态任务栈 + TCB + 内核
 | 历史（阶段二继承 1_969，192×96） | 13644 + 2440 + 38208 = 54292B | 链接通过，余 11244B |
 | 参考（22_1665 8×4，128×64） | 13644 + 2440 + 46080 = 62164B | 链接通过，余 3372B |
 
-- **等价口径复现**〔2026-10-13 更新〕：**Makefile 已移除，等价口径构建一律走 EIDE** ——
-  **在 EIDE GUI 里对当前 target 按需点选**（取消排除 `ProtocolParser_Myanmar` 两文件 + 缅甸版厂测
-  两处勾选互换 + 排除 RLS 和全部车道灯后端 + 保持 `Device/Display/` 下全部 `dev_display_*.c` 排除、基类 `dev_display.c` 保留 +
-  不定义 `PROTO_CHONGQING`）后直接 Build；配方与不变量清单见 `doc/构建开关总表.md` §7.2 第 5 条。
-  〔历史〕原做法 = 新建/复制 target 或 `check_eide_targets.py --emit-make` 生成等价口径 Makefile
-  （`CONFIG=EIDEMyanmarNoDisp`；脚本已随 `.analysis` 移除、
-  `make BUILD_DIR=<dir>` 亦随 Makefile 移除作废）。
+- 下列为旧构建的分段数据。当前构建方法和占用见本节开头。
   （**阶段三首次实测**：`.text 138720 / .rodata 197056 / .data 1584 / .ccmram 16084 / .bss 116060 /
   ._user_heap_stack 2564` ⇒ **SRAM 合计 120208B（余 10864B）**、**CCM 余 49452B**；207 个源文件、
   零新增告警（仍 3 条既有 HAL）。`Device/Display/` 下只有 `dev_display.o`，`nm` 无任何模组驱动符号）。
@@ -509,13 +410,12 @@ EIDE 子集的固定 CCM 消费者 = **13644B**（静态任务栈 + TCB + 内核
   `.text **137632** / .rodata **197000** / .data 1584 / .ccmram **16084** / .bss **115796** /
   ._user_heap_stack 2564` ⇒ **SRAM 合计 119944B（余 11128B）**、**CCM 余 49452B**；相对厂测轮
   text **+304** / rodata **+32**（红叉回调编译进对象；无显示 ⇒ 运行时不注册、`[disp]` 告警无新增）。
-  **2026-09-29 第二轮（RTT 底层恢复 + build 清理，本条为现行）**：
+  **2026-09-29 第二轮（RTT 底层恢复，历史数据）**
   `.text **131928** / .rodata **191968** / .data 1584 / .ccmram **16084** / .bss **115704** /
   ._user_heap_stack 2560` ⇒ **SRAM 合计 119848B（余 11224B）**、**CCM 余 49452B**；相对上条
   text **−5704** / rodata **−5032**（= 同日瘦身轮删除全部自研诊断打印 + 注释精简的净效果，其中
   **RTT 底层恢复已回加 text +448 / rodata +40**）；同口径「RTT 移除态」（瘦身轮第一轮）为
-  `.text 131480 / .rodata 191928`。重跑 `Makefile.mm_nodisp` 即重建**）、
-  elf md5 `ce7fd155adac088b782f5b18cafe23d0`、207 个源文件；生成物按现行 yml 重生成。
+  `.text 131480 / .rodata 191928`。
 - ⚠ **注意区分**：Makefile 的 `PROTO=ALL` / `PROTO=CQ` 口径编 22_1665(8×4) 仍是**预存**的链接期
   CCMRAM 溢出（**17700B / 15444B**，2026-10-08 实测；`doc/06_SRAM内部分数据迁移/04_current_memory_occupancy.md` §8.4.2）——那是「全协议 + 全部任务栈」口径；
   **无显示口径（原 `targets.Myanmar`；现按不编任何显示驱动点选）不存在该问题**（余量 49KB）。
@@ -601,27 +501,19 @@ EIDE 子集的固定 CCM 消费者 = **13644B**（静态任务栈 + TCB + 内核
 
 ## 11. 现场联调建议帧与预期现象
 
-| 目标 | 帧（hex，20B） | 预期（诊断开启时） |
+DIP1 置 OFF，RS232 设为 9600 8N1，复位后使用默认箭头映射。以下为完整的 20 字节帧，按顺序发送。协议无应答，以灯板和引脚波形为准。
+
+| 操作 | 帧（hex） | 预期稳定状态 |
 |---|---|---|
-| 红灯开 | `FF E0 90 01 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 00 00 00 00 00` | RTT：`[mm] S1 (红灯) <- ON(开灯) => PE12 HIGH (高有效:高=点亮)`；**万用表实测 PE12 = 3.3V**（灯亮） |
-| 红灯关 | `FF E0 90 00 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 00 00 00 00 00` | `[mm] S1 (红灯) <- OFF(关灯) => PE12 LOW …`；PE12 ≈ 0V（灯灭） |
-| 左下箭头开 | `FF E0 0A 01 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 00 00 00 00 00` | `[mm] S2 (左下箭头灯) <- ON … => PE11 HIGH`；PE11 = 3.3V（亮） |
-| 右下箭头开 | `FF E0 0B 01 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 00 00 00 00 00` | `[mm] S3 (右下箭头灯) <- ON … => PE10 HIGH`；PE10 = 3.3V（亮） |
-| 数码管显示（应被消费不动作） | `FF E0 10 3A 3A 3A 3A 31 30 3A 3A 3A 3A 32 35 00 00 00 00 00` | 无 `[mm]` 行（probe SKIP） |
+| 开红灯 | `FF E0 90 01 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 00 00 00 00 00` | 保持红灯亮 |
+| 关红灯 | `FF E0 90 00 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 00 00 00 00 00` | 全灭 |
+| 开左箭 | `FF E0 0A 01 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 00 00 00 00 00` | 仅 PE11 对应灯亮 |
+| 开右箭 | `FF E0 0B 01 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 00 00 00 00 00` | 左箭先灭，随后仅 PE10 对应灯亮 |
+| 关左箭 | `FF E0 0A 00 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 3A 00 00 00 00 00` | 右箭继续亮 |
+| 非灯控命令 | `FF E0 10 3A 3A 3A 3A 31 30 3A 3A 3A 3A 32 35 00 00 00 00 00` | 整帧跳过，右箭继续亮 |
 
-**前置条件**：DIP1 置 **OFF（9600）**；RTT 通道 0 已接（J-Link/CMSIS-DAP SWD）；
-`MM_RTT_DIAG`（默认跟随 `APP_DIAG_BANNER`）为 1，否则 RTT 无输出（`make APP_DIAG=0` 时整段消除）。
-**上电默认态（2026-09-29 起）**：红灯（红叉）**点亮** —— 上表「红灯关」一行可用于把它关掉；
-「左下箭头开 / 右下箭头开」一行用于点亮绿箭头。**上电自检**见本节末段。
+切换灯位时同时观测三路输出，核对全灭间隔至少 10 ms。软件状态表示输出命令，继电器实际动作时间需测量触点。
 
-**上电自检**：复位后先看一行 `[mm] dry contacts taken over: S1=PE12 / S2=PE11 / S3=PE10 (push-pull, active-high; boot default = S1 red X ON, arrows OFF; EXTI released per-line)`，
-紧跟一行 `[mm] S1 (红灯) <- ON(开灯) => PE12 HIGH (高有效:高=点亮)`（**上电默认红叉**）；
-随后三脚应实测为 **PE12 = 3.3V（红叉亮）、PE11 / PE10 ≈ 0V（绿箭头灭）**。
-
----
-
-
----
 
 ## 13. TEST 键切换 0x0A / 0x0B 箭头落点（出厂测试，2026-09-28 新增）
 
@@ -645,7 +537,7 @@ EIDE 子集的固定 CCM 消费者 = **13644B**（静态任务栈 + TCB + 内核
 
 | API | 语义 |
 |---|---|
-| `bool mm_arrow_map_toggle(void)` | 翻转开关并返回新状态（true = 交换态）；`MM_RTT_DIAG` 开启时打一行 RTT |
+| `bool mm_arrow_map_toggle(void)` | 翻转开关并返回新状态，true 表示交换态 |
 | `bool mm_arrow_map_is_swapped(void)` | 查询当前是否交换态 |
 
 **生效单点** = `mm_execute_cmd()` 里的 `_mm_effective_lamp()`（命令 → 灯位的**最后一步**，
@@ -657,19 +549,10 @@ EIDE 子集的固定 CCM 消费者 = **13644B**（静态任务栈 + TCB + 内核
 | 帧解析（纯函数） | `mm_parse_frame()` | **否**（只依赖 raw 字节；宿主脚本断言源码内无开关引用） |
 | 队列 / 帧处理任务 | `mm_proto_handle_task()` | **否** |
 | **命令 → 灯位** | `mm_execute_cmd()` → `_mm_effective_lamp()` | **唯一生效点** |
-| 灯位 → 引脚 / 极性 | `s_mm_lamp_map` / `_mm_drive()` | **否**（映射表与极性表达式一字未改） |
-| `[mm]` 执行日志 | `mm_apply_lamp()` | 按**最终灯位**取映射表 ⇒ **如实反映实际驱动的灯与引脚**（交换态下 0x0A 的日志就是 `S3 (右下箭头灯) … PE10`） |
+| 灯位到引脚、电平 | `DryNode.c` 和 `tl_dry_priv.h` | 否，交换只发生在协议层 |
 
 **开机复位（不持久化）**：`mm_apply_init()` 第一句 `s_mm_arrow_swapped = false;`
 （该函数在 `mm_proto_init()` 内、建任务前调用）——**无任何 W25Qxx / Sector1 读写**。
-
-**RTT 日志样例**（`MM_RTT_DIAG` 门控，默认跟随 `APP_DIAG_BANNER`；引脚与标签**由映射表推导**，
-改脚位无需改文案）：
-
-```
-[mm] TEST: arrow map swapped -> 0x0A=PE10(右下箭头灯) / 0x0B=PE11(左下箭头灯)
-[mm] TEST: arrow map restored -> 0x0A=PE11(左下箭头灯) / 0x0B=PE10(右下箭头灯)
-```
 
 ### 13.3 消费者 = 缅甸版出厂测试文件（与标准版**二选一编译**）
 
@@ -690,37 +573,20 @@ EIDE 子集的固定 CCM 消费者 = **13644B**（静态任务栈 + TCB + 内核
 - TEST 键消费方式不变：`dev_key_wait_press(DEV_KEY_TST, …)`（EXTI 下降沿释放二值信号量，
   获取即**一次性消费**）。
 
-**互斥验证（实测，2026-09-28）**：
-
-```
-arm-none-eabi-ld -r build/Debug/Application/Src/app_factory_test.o \
-                    build/Debug/Application/Src/app_factory_test_mm.o -o /tmp/both.o
-→ exit=1，三个 multiple definition：
-  g_factory_test / app_factory_mode_interrupt / app_factory_test_active
-```
-
-**选择方式（EIDE 为唯一入口；下表 Makefile 行为历史）**：
-
-| 入口 | 标准版 | 缅甸版 |
-|---|---|---|
-| 〔历史〕Makefile（**已移除**） | `make`（默认 `FACTORY=STD`，保持改动前行为） | `make FACTORY=MM`（非法值 `$(error)`；开关值进 `.build_stamp` ⇒ 切口径全量重编 + 重链接） |
-| EIDE | 把 `<virtual_root>/Application/app_factory_test.c` 移出 `excludeList`（并排除 `app_factory_test_mm.c`） | **编入 `app_factory_test_mm.c`，排除 `app_factory_test.c`、RLS 和全部车道灯后端**（`doc/构建开关总表.md` §7.2 第 5 条）。〔历史（2026-09-28~2026-10-13）〕Debug / `targets.Myanmar` 的 `excludeList` 均含标准版条目 ⇒ 恰好编入缅甸版 |
+标准版和缅甸版对外符号相同，在 EIDE 中只选一个。缅甸厂测调用 `mm_arrow_map_toggle()`，必须同时编入缅甸命令模块。选编步骤见 §9。
 
 ### 13.4 现场测试矩阵（TEST 键）
 
-| # | 操作 | 预期（**表中 RTT 行为列已失效**——RTT 设施 2026-09-29 删除；灯板/万用表列为准） |
-|---|---|---|
-| T0 | **复位上电**（不发任何命令） | `[mm] … boot default = S1 red X ON, arrows OFF …` + `[mm] S1 (红灯) <- ON(开灯) => PE12 HIGH`；**PE12 = 3.3V（红叉亮）**、PE11/PE10 ≈ 0V —— **上电默认红叉（2026-09-29）** |
-| T1 | 复位上电（默认态），发 `FF E0 0A 01 …` | `[mm] S2 (左下箭头灯) <- ON … => PE11 HIGH`；PE11 = 3.3V（亮） |
-| T2 | 发 `FF E0 0B 01 …` | `[mm] S3 (右下箭头灯) <- ON … => PE10 HIGH`；PE10 = 3.3V（亮） |
-| T3 | **按 TEST 一次** | `[mm] TEST: arrow map swapped -> 0x0A=PE10(右下箭头灯) / 0x0B=PE11(左下箭头灯)` |
-| T4 | 再发 `FF E0 0A 01 …` | `[mm] S3 (右下箭头灯) <- ON … => PE10 HIGH`（**0x0A 落到 PE10**，PE11 不再被本帧驱动） |
-| T5 | 再发 `FF E0 0B 01 …` | `[mm] S2 (左下箭头灯) <- ON … => PE11 HIGH`（**0x0B 落到 PE11**） |
-| T6 | 交换态下发 `FF E0 90 01 …` | `[mm] S1 (红灯) <- ON … => PE12 HIGH`（**红灯不受影响**） |
-| T7 | **再按 TEST 一次** | `[mm] TEST: arrow map restored -> …`，T1/T2 复现（可来回切） |
-| T8 | 断电重启后发 `FF E0 0A 01 …` | 回默认态：落到 PE11（**不持久化**）；且上电仍是红叉亮（T0） |
+按 §11 发送完整帧，表内仅列命令和 DATA0。
 
----
+| 顺序 | 操作 | 预期 |
+|---|---|---|
+| 1 | 上电，依次发 `0A 01`、`0B 01` | 默认红灯，随后左箭、右箭依次单独点亮 |
+| 2 | 按一次 TEST | 当前灯不变，下一帧开始使用交换映射 |
+| 3 | 发 `0A 00` | 关闭右箭，三灯全灭 |
+| 4 | 依次发 `0A 01`、`0B 01` | 右箭、左箭依次单独点亮 |
+| 5 | 发 `90 01` | 仅红灯亮 |
+| 6 | 再按 TEST 或重启，再发 `0A 01` | 恢复默认映射，仅左箭亮 |
 
 ## 14. 上电默认「红叉」与开机默认画面（2026-09-29 用户需求）
 
@@ -733,28 +599,14 @@ arm-none-eabi-ld -r build/Debug/Application/Src/app_factory_test.o \
 
 | # | 解释 | 依据 | 落点 |
 |---|---|---|---|
-| **A（主）** | **车道灯板的红叉**（= 红灯 S1/PE12）**上电点亮**（车道关闭态） | 用户历史用词即指灯：2026-09-28「**车道灯红叉**还是被点亮了，测量 65 脚控制的端子…」；且用户明确「**缅甸费显不需要 HUB75 输出**，只需要控制车道灯灯板」 | `mm_apply_init()` 末尾点亮红灯（§14.2） |
+| **A（主）** | 车道灯板红叉上电点亮 | S1/PE12，默认车道关闭 | DryNode 注册时点亮（§14.2） |
 | **B（备）** | **屏上画一个红色叉（×）**（若该构建带显示驱动） | 「显示红叉」字面 + 本工程「开机默认画面」= `app_default_display_register()` 注册制默认界面 | `app_mm_proto.c` 注册 `_mm_default_red_cross()`（§14.3） |
 
-- 两条都实现的原因：A 是灯具侧（用户实际设备），B 是显示侧（若调试构建上挂了屏，用户看到的就是
-  「上电一个红叉」）；B 只在**带显示驱动**的构建生效，对无屏量产件零影响（§14.3 有作用域说明）。
-- **若用户只要其中一条**：A = 删 `mm_apply_init()` 里的一行 `mm_apply_lamp(MM_LAMP_RED, true);`；
-  B = 删 `mm_proto_init()` 里的一行 `_mm_default_display_init();`（其余可留，`__gc-sections` 会丢弃回调）。
+默认缅甸配方无显示模组，只观察灯板。保留带显示模组时的可选画面逻辑。
 
-### 14.2 车道灯板侧：上电默认红叉（改 `mm_apply_init()`）
+### 14.2 车道灯板上电默认红叉
 
-- **改动**：三路接管循环（先写灭电平 → 按线摘 EXTI → 切推挽输出）之后，
-  追加一句 `mm_apply_lamp(MM_LAMP_RED, true);` —— 红灯 S1/PE12 输出**高**（高有效 = 点亮），
-  两个绿箭头保持熄灭。
-- **不变量**：① 走**唯一动作点** `mm_apply_lamp()`（不新增电平硬编码；原影子状态与 `[mm]`
-  诊断日志已分别于 2026-10-13 / 2026-09-29 清理）；② **极性表达 `on != active_low` 与映射表一字未改**；
-  ③ 接管顺序仍无毛刺（点亮发生在引脚已切成输出之后 = 「稳定的低 → 稳定的高」）；
-  ④ 协议帧到达后照常按帧驱动（`0x90 00` 仍能关掉红灯）。
-- **诊断**：接管摘要行改为
-  `[mm] dry contacts taken over: S1=PE12 / S2=PE11 / S3=PE10 (push-pull, active-high; boot default = S1 red X ON, arrows OFF; EXTI released per-line)`，
-  随后由 `mm_apply_lamp()` 打一行 `[mm] S1 (红灯) <- ON(开灯) => PE12 HIGH (高有效:高=点亮)`。
-- **副作用变化**（见 §4.3）：上电默认态由「三路 SW 全读闭合」变为「SW1 读未闭合、SW2/SW3 读闭合」；
-  历史同编时 RLS 干接点轮询的结论**不变**（SW3 = 车道关闭闭合，仍渲染「车道关闭」）。
+DryNode 在硬件初始化时先关断三路，再注册设备并点亮红灯。协议初始化不再重写引脚。复位后按 §11 验证 `90 00` 可以关掉红灯，随后开任一箭头时保持单灯互锁。
 
 ### 14.3 屏侧：开机默认画面 = 红色叉（×）（改 `app_mm_proto.c`）
 
@@ -776,7 +628,7 @@ arm-none-eabi-ld -r build/Debug/Application/Src/app_factory_test.o \
 - **开机时序提醒**：`app_splash_display()`（FW/MD 版本，5s）仍在**默认画面之前**；
   「开机默认画面」= splash 之后的常驻画面（`app_default_display()`），与工程既有语义一致。
 
-### 14.4 构建与脚本实测（本轮，2026-09-29）
+### 14.4 历史构建与脚本实测（2026-09-29，早于 DryNode 接入）
 
 | 口径 | `.text` | `.rodata` | `.data` | `.ccmram` | `.bss` | `_user_heap_stack` | SRAM 合计（余量） |
 |---|---|---|---|---|---|---|---|
@@ -788,22 +640,9 @@ arm-none-eabi-ld -r build/Debug/Application/Src/app_factory_test.o \
 - 增量（相对 2026-09-28 基线）：`FACTORY=STD` / `MM` 两口径一致 = **text +240 / rodata +24**，
   `data / ccmram / bss / heap_stack ±0`（**SRAM 余量不变**）；无显示口径 = text +304 / rodata +32。
 - **三口径链接通过、零新增告警**（仍 3 条既有 HAL `stm32f4xx_hal_flash_ex.c` `-Wunused-parameter`）。
-- 脚本：`mm_frame_sim.py` **158/158**（**2026-10-13 编译期断言清理后净 +1；此前瘦身轮由 159 收敛为 157**，见本文件顶部横幅）、`check_display_guards.py` **16/16 + 95/95**（瘦身后）、
-  `check_guard_disasm.py` **原操作零丢失**、`check_eide_targets.py` **40/45**（〔当时〕5 条 = Debug 现行口径差异，非回归；**该脚本已随 `.analysis` 移除、I6 遗留已随 2026-10-13 target 重组清零**）。
-  证据留档：无显示口径 ELF `nm` 无模组驱动符号、红叉符号在对象内；`objdump -dr` 显示
-  `mm_apply_init` 的重定位序 = `_mm_drive` → `pl_gpio_release_exti` → `pl_gpio_config_output` → `mm_apply_lamp`
-  （接管完成后才点亮红灯，顺序与设计一致）。
+- 旧版协议推演通过 158 项。该结果早于 DryNode 接入，不能用于判定当前灯控时序。
 
-### 14.5 现场验证与待拍板
+### 14.5 现场验证
 
-| # | 操作 | 预期 |
-|---|---|---|
-| 1 | 复位上电（不发任何命令） | **车道灯板红灯（红叉）亮**（PE12 = 3.3V）；RTT 两行（接管摘要 + 红灯 ON） |
-| 2 | 发 `FF E0 90 00 …` | 红叉灭（PE12 ≈ 0V）—— 证明协议仍可按帧关灯 |
-| 3 | 屏侧（若调试构建挂了屏，如 EIDE Debug 的 1_969 = 192×96） | 上电默认画面 = **整屏黑底 + 红色叉（×）**（替换原「欢迎行驶 / 高速公路」欢迎语） |
-| 4 | 无显示构建（〔历史〕`targets.Myanmar`；现 = 不编任何显示驱动） | 无任何显示相关行为、无 `[disp]` 告警新增（红叉回调不注册） |
-
-**待用户拍板**：① 「红叉」是否**只需要车道灯侧**（若要，B 一行删除）；② 屏侧红叉的**大小/线宽/是否留边**
-（现行 = 满屏对角线、线宽 `max(2, h/24)`）；③ 若希望「上电只显示红叉、连 splash 也不要」，
-需要另说（splash 属开机自检信息，本轮未动）。
+无显示配方按 §11 和 §13.4 验证。若另外选编显示模组，单独检查屏上红叉，不能用屏幕画面推断干接点输出。
 
