@@ -8,6 +8,8 @@
 #include "pl_crc.h"
 #include "crc.h"
 #include "initcall.h"
+#include "FreeRTOS.h"
+#include "task.h"
 #include <string.h>
 
 void pl_crc_init(void)
@@ -21,20 +23,37 @@ pl_crc_handle_t pl_crc_get_handle(void)
     return (pl_crc_handle_t)&hcrc;
 }
 
+static uint32_t crc_words(const uint8_t *data, size_t len)
+{
+    if (((uintptr_t)data & 3U) == 0U && (len & 3U) == 0U)
+        return HAL_CRC_Calculate(&hcrc, (uint32_t *)data, len / 4U);
+
+    /* 分块边界保持整字，仅末字不足 4 字节时补零。 */
+    uint32_t buf[8];
+    uint32_t crc;
+    __HAL_CRC_DR_RESET(&hcrc);
+    do {
+        const size_t n = len < sizeof(buf) ? len : sizeof(buf);
+        if (n & 3U)
+            buf[n / 4U] = 0U;
+        memcpy(buf, data, n);
+        crc = HAL_CRC_Accumulate(&hcrc, buf, (n + 3U) / 4U);
+        data += n;
+        len -= n;
+    } while (len);
+    return crc;
+}
+
 uint32_t pl_crc32_calc(pl_crc_handle_t h, const uint8_t *data, size_t len)
 {
     (void)h;
-    size_t word_cnt = (len + 3) / 4;
 
-    /* 已 4 字节对齐的数据直接透传，避免拷贝 */
-    if (((uintptr_t)data & 3) == 0 && (len & 3) == 0) {
-        return HAL_CRC_Calculate(&hcrc, (uint32_t *)data, word_cnt);
-    }
-
-    /* 非对齐输入：拷贝到临时 buffer 对齐后计算 */
-    uint32_t buf[64];
-    if (word_cnt > 64) word_cnt = 64;
-    memset(buf, 0, word_cnt * 4);
-    memcpy(buf, data, len);
-    return HAL_CRC_Calculate(&hcrc, buf, word_cnt);
+    /* 从复位到取回结果独占 CRC，保留启动期和外层已挂起的调度状态。 */
+    const bool running = xTaskGetSchedulerState() == taskSCHEDULER_RUNNING;
+    if (running)
+        vTaskSuspendAll();
+    const uint32_t crc = crc_words(data, len);
+    if (running)
+        (void)xTaskResumeAll();
+    return crc;
 }
