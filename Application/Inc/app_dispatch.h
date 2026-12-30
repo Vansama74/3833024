@@ -2,12 +2,9 @@
  * @file    app_dispatch.h
  * @brief   多协议多通道调度框架（Application 层核心）
  *
- * channel_t 使用虚表模式（ch_ops_t）实现 OCP：新增通道类型无需修改此文件。
- * 通道-协议映射由协议模块通过 app_proto_bind_channel 声明。
- * 协议模块通过 sw_app_initcall 自注册，框架零改动。
- *
- * RB：一物理通道一环缓（RJ45 / RS485 / RS232）；体由协议 TU 以 RB_PROVIDE_WEAK
- * 编译期提供，未编入则槽为 NULL。RS232_1（USART6）旁路语音 TX，禁止 bind。
+ * 同一逻辑通道上的协议共享一个弱定义的静态环缓、独立注册探测掩码。
+ * TCP 两端、三个 UDP 端口、MQTT、RS485、RS232 的接收状态互不共享。
+ * RS232_1（USART6）仅供语音 TX，不可绑定。
  */
 
 #pragma once
@@ -20,7 +17,6 @@
 #include "container_of.h"
 
 /* ---- 常量 ---- */
-#define MAX_CHANNELS       (32U)
 #define FRAME_DATA_MAX_LEN (1044U)
 /** 协议注册槽位数（位宽 = proto_mask_t 的 64 位）：
  *  `PROTO=ALL` 口径下 IAP/LDI/CQ/9 个地区协议的独立 mask 已用满 32 槽，
@@ -28,24 +24,10 @@
  *  只加宽不改调度逻辑，槽位分配仍按「最低空闲位」递增（见 doc/19 §2.1）。 */
 #define PROTO_MAX_COUNT    (64U)
 
-/* ---- 物理通道 RB 槽（与 CH_ID 解耦；网口逻辑通道共享 RJ45 槽）---- */
-typedef enum {
-    RB_SLOT_RJ45  = 0, /**< ETH：IAP/TCP/UDP/MQTT/地区协议共享 */
-    RB_SLOT_RS485 = 1, /**< USART1：地区协议链式 */
-    RB_SLOT_RS232 = 2, /**< USART3：地区协议链式 */
-    RB_SLOT_COUNT = 3,
-} rb_slot_t;
-
-#define RB_CNT_MAX ((uint8_t)RB_SLOT_COUNT)
-
-#define RB_SIZE_RJ45  (1536U) /* ≥ IAP 最大帧 1044 + 余量；原 2304 瘦身 */
-#define RB_SIZE_RS485 (768U)  /* 原 512 +256，覆盖 RLS 满屏位图 ≤530 */
-#define RB_SIZE_RS232 (768U)  /* 与 RS485 对齐；青海最大帧 259 */
-
-/* 协议 TU 的 RB_PROVIDE_WEAK 入口名（与 app_dispatch.c 一致） */
-#define RB_PROVIDE_RJ45  rb_provide_rj45
-#define RB_PROVIDE_RS485 rb_provide_rs485
-#define RB_PROVIDE_RS232 rb_provide_rs232
+#define RB_SIZE_RJ45  (1536U) /* UDP 最大协议帧 1044 B，环缓留一空字节 */
+#define RB_SIZE_TCP   (1024U) /* 最大 LDI 单帧 512 B，粘包按剩余空间分段写 */
+#define RB_SIZE_RS485 (768U)
+#define RB_SIZE_RS232 (768U)
 
 /* ---- 通道标识 ---- */
 typedef enum {
@@ -61,6 +43,12 @@ typedef enum {
                                GZ_OL `0x40` 改端口即改此口；空/0 回退 9528，见 app_udp.c） */
     CH_ID_MAX        = 9,
 } channel_id_t;
+
+/* 槽号直接使用通道 ID，串口沿用原申请接口。 */
+typedef channel_id_t rb_slot_t;
+#define RB_SLOT_RS485 CH_ID_RS485
+#define RB_SLOT_RS232 CH_ID_RS232
+#define RB_CNT_MAX    CH_ID_MAX
 
 /* ---- 通道连接状态 ---- */
 typedef enum {
@@ -85,6 +73,8 @@ typedef struct channel channel_t;
 
 typedef struct ch_ops {
     int32_t (*send)(channel_t *ch, const uint8_t *data, uint16_t len);
+    /* TCP 在各自的发送锁内再次核对接收时的连接代次。 */
+    int32_t (*send_gen)(channel_t *ch, const uint8_t *data, uint16_t len, uint32_t gen);
 } ch_ops_t;
 
 typedef struct channel {
@@ -99,8 +89,9 @@ typedef proto_probe_sta_t (*proto_probe_fn_t)(const channel_t *ch, const ring_bu
 
 typedef struct {
     channel_t *ch;
-    uint16_t data_len;
-    uint8_t data[]; /* 柔性数组, sizeof(frame_msg_t)=8 */
+    uint32_t link_gen; /**< 帧从环缓读出时的通道注册代次 */
+    uint32_t data_len;
+    uint8_t data[];    /**< MCU 上头部 12 B，IAP 数据从字边界起始 */
 } frame_msg_t;
 
 typedef struct {
@@ -123,10 +114,15 @@ extern osThreadId_t g_dispatch_task_handle;
 /** 分发丢帧计数：帧已从 RB 读出，但推入协议队列在 10ms 背压窗口内仍失败
  *  （协议处理任务卡死/队列长期满）。供调试器读取定位，不做打印。 */
 extern volatile uint32_t g_dispatch_drop_count;
+/** 启动期槽体/绑定错误，以及运行期未能完整接收的块数。 */
+extern volatile uint32_t g_dispatch_bind_fail_count;
+extern volatile uint32_t g_dispatch_rx_drop_count[CH_ID_MAX];
 
 /* ---- 调度 API ---- */
 uint8_t proto_index(proto_mask_t mask);
 proto_mask_t app_proto_register(proto_probe_fn_t probe, ring_buffer_t *rb);
+/** 按通道申请静态槽、注册探测并绑定。每个通道独立调用一次。 */
+proto_mask_t app_proto_register_channel(proto_probe_fn_t probe, channel_id_t id);
 void app_proto_set_frame_queue(proto_mask_t mask, osMessageQueueId_t queue);
 void app_proto_bind_channel(proto_mask_t mask, channel_id_t ch_id);
 ring_buffer_t *app_proto_acquire_buf(uint8_t id, uint16_t size);
@@ -144,7 +140,12 @@ void frame_dispatch_task(void *argument);
  */
 bool app_dispatch_channel_has_proto(channel_id_t ch_id);
 
-void app_channel_dispatch(const channel_t *ch, const uint8_t *data, uint16_t len);
+/** TCP、串口分段入环，TCP 返回 false 时须关闭连接。UDP 及 MQTT 整块接收或拒绝。 */
+bool app_channel_dispatch(const channel_t *ch, const uint8_t *data, uint16_t len);
+/** 从链式报文直接复制到环缓。copy 只允许同步复制，不得取锁或阻塞。 */
+typedef uint16_t (*dispatch_copy_fn_t)(const void *src, uint8_t *dst, uint16_t len, uint16_t offset);
+bool app_channel_dispatch_packet(const channel_t *ch, const void *src, uint16_t len, dispatch_copy_fn_t copy);
+/** 注册和注销都在对应环缓锁内作废旧字节和 WAIT。 */
 void app_channel_register(channel_id_t ch_id, channel_t *ch);
 channel_t *app_channel_get(channel_id_t ch_id);
 /** @brief 通道注册代次：每次 register（含 deinit 传 nullptr 清空）递增，
@@ -170,4 +171,6 @@ uint32_t app_channel_link_gen(channel_id_t ch_id);
  *          串口通道不受此限（`pl_uart` 同步拷贝进 DMA 缓冲）。
  */
 int32_t channel_send(channel_t *ch, uint8_t *data, uint16_t len);
+bool app_frame_current(const frame_msg_t *msg);
+int32_t channel_send_gen(channel_t *ch, const uint8_t *data, uint16_t len, uint32_t gen);
 void app_dispatch_init(void);

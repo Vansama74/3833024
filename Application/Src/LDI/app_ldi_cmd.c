@@ -1,4 +1,6 @@
 #include "app_ldi_cmd.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 #include <time.h>
 
@@ -318,15 +320,17 @@ static uint32_t _ldi_data_len(const void *data)
 /**
  * @brief 构造并发送 LDI 响应帧
  * @param ch         回复目标通道
+ * @param gen        目标连接在取帧或选择主动上报目标时的代次
  * @param rsp_cmd    响应命令码（如 LDI_CMD_SET_IP_RSP = 0xA0）
  * @param seq        帧序号（回显请求帧的 seq）
  * @param payload    响应 DATA 域内容（可为 nullptr）
  * @param payload_len DATA 域长度（字节）
  */
-static void ldi_send_response(channel_t *ch, uint8_t rsp_cmd, uint8_t seq, const uint8_t *payload, uint16_t payload_len)
+static void ldi_send_response(channel_t *ch, uint32_t gen, uint8_t rsp_cmd, uint8_t seq, const uint8_t *payload, uint16_t payload_len)
 {
     (void)rsp_cmd;
-    osMutexAcquire(g_ldi.tx_lock, osWaitForever);
+    if (osMutexAcquire(g_ldi.tx_lock, osWaitForever) != osOK)
+        return;
 
     ldi_frame_t *frame = (ldi_frame_t *)g_ldi.tx_buf;
 
@@ -348,21 +352,21 @@ static void ldi_send_response(channel_t *ch, uint8_t rsp_cmd, uint8_t seq, const
 
     /* 组帧完成：拷贝入 TX 队列即返回。发送在独立 ldi_tx_task 里阻塞执行，
      * 对端不读数据（零窗口）时不再卡死持锁的本任务（台架 T5 的修复）。 */
-    ldi_tx_enqueue(ch, g_ldi.tx_buf, (uint16_t)(sizeof(*frame) + payload_len + 2));
+    ldi_tx_enqueue(ch, gen, g_ldi.tx_buf, (uint16_t)(sizeof(*frame) + payload_len + 2));
     osMutexRelease(g_ldi.tx_lock);
 }
 
 /** @brief 定长 payload 响应（编译期 sizeof，类型安全） */
 #define LDI_RESPOND(ch, rsp_cmd, seq, payload) \
-    ldi_send_response(ch, rsp_cmd, seq, (const uint8_t *)&(payload), sizeof(payload))
+    ldi_send_response(ch, g_ldi.rsp_gen, rsp_cmd, seq, (const uint8_t *)&(payload), sizeof(payload))
 
 /** @brief 变长 payload 响应（调用方显式传额外长度） */
 #define LDI_RESPOND_EX(ch, rsp_cmd, seq, payload, extra_len) \
-    ldi_send_response(ch, rsp_cmd, seq, (const uint8_t *)&(payload), sizeof(payload) + (extra_len))
+    ldi_send_response(ch, g_ldi.rsp_gen, rsp_cmd, seq, (const uint8_t *)&(payload), sizeof(payload) + (extra_len))
 
 /** @brief 无 payload 响应（仅帧头，如简单 ACK） */
 #define LDI_RESPOND_EMPTY(ch, rsp_cmd, seq) \
-    ldi_send_response(ch, rsp_cmd, seq, nullptr, 0)
+    ldi_send_response(ch, g_ldi.rsp_gen, rsp_cmd, seq, nullptr, 0)
 
 /** @brief 通用错误应答：标准 head + status=01H（与 0BH 既有错误应答约定一致） */
 static void _ldi_error_rsp(channel_t *ch, uint8_t rsp_cmd)
@@ -770,7 +774,7 @@ static void cmd_rsp_report(channel_t *ch, void *data)
  * 上电后每 3 秒发送一次，直到收到 E0H 认证成功。
  * server 根据 lane_code/cert_info 和设备列表验证设备身份。
  */
-void ldi_send_cert_req(channel_t *ch)
+void ldi_send_cert_req(channel_t *ch, uint32_t gen)
 {
     uint8_t buf[sizeof(ldi_cert_req_t) + APP_FLASH_LDI_MAX_MODULES * 2];
     ldi_cert_req_t *req = (ldi_cert_req_t *)buf;
@@ -785,7 +789,7 @@ void ldi_send_cert_req(channel_t *ch)
 
     uint16_t payload_len = sizeof(ldi_cert_req_t) + g_ldi.cfg.module_count * 2;
     uint8_t seq          = ldi_next_rpt_seq();
-    ldi_send_response(ch, LDI_CMD_CERT_REQ, seq, (const uint8_t *)req, payload_len);
+    ldi_send_response(ch, gen, LDI_CMD_CERT_REQ, seq, (const uint8_t *)req, payload_len);
 }
 
 /**
@@ -794,7 +798,7 @@ void ldi_send_cert_req(channel_t *ch)
  * DATA = head(20B) + RunningTime(4B) + RunningStatus(1B) + ConnectStatus(1B) + DeviceNum(1B) + DeviceInfo[N×17B]
  * 认证成功后每 5 秒发送一次。
  */
-void ldi_send_sta_rpt(channel_t *ch)
+void ldi_send_sta_rpt(channel_t *ch, uint32_t gen)
 {
     uint8_t buf[sizeof(ldi_sta_rpt_t) + APP_FLASH_LDI_MAX_MODULES * sizeof(ldi_device_info_t)];
     ldi_sta_rpt_t *rpt = (ldi_sta_rpt_t *)buf;
@@ -843,7 +847,7 @@ void ldi_send_sta_rpt(channel_t *ch)
 
     uint16_t payload_len = sizeof(ldi_sta_rpt_t) + g_ldi.cfg.module_count * sizeof(ldi_device_info_t);
     uint8_t seq          = ldi_next_rpt_seq();
-    ldi_send_response(ch, LDI_CMD_STA_RPT_REQ, seq, (const uint8_t *)rpt, payload_len);
+    ldi_send_response(ch, gen, LDI_CMD_STA_RPT_REQ, seq, (const uint8_t *)rpt, payload_len);
 }
 
 /**
@@ -874,7 +878,10 @@ static void cmd_rsp_cert(channel_t *ch, void *data)
     /* READY 态忽略迟到/重复的认证应答：协议规定认证只推 UNINIT→AUTHED；
      * 平台重复应答或应答迟到时，无条件写 AUTHED 会把 READY 打回 AUTHED，
      * 1BH 被门禁拒（台架 T4 已实锤复现的现场形态）。 */
-    if (g_ldi.state == LDI_ST_READY)
+    taskENTER_CRITICAL();
+    bool ready = g_ldi.state == LDI_ST_READY;
+    taskEXIT_CRITICAL();
+    if (ready)
         return;
 
     /* E0H 响应：head(20B) + error_code(1B)，携带服务端时间戳用于对时 */
@@ -894,11 +901,15 @@ static void cmd_rsp_cert(channel_t *ch, void *data)
     if (ch == nullptr)
         return;
 
-    g_ldi.state          = LDI_ST_AUTHED;
-    g_ldi.sess_ch        = ch;
-    g_ldi.sess_ch_id     = ch->ch_id;
-    g_ldi.sess_gen       = app_channel_link_gen(ch->ch_id);
-    g_ldi.last_cert_tick = 0;
+    taskENTER_CRITICAL();
+    if (app_channel_get(ch->ch_id) == ch && app_channel_link_gen(ch->ch_id) == g_ldi.rsp_gen) {
+        g_ldi.sess_ch        = ch;
+        g_ldi.sess_ch_id     = ch->ch_id;
+        g_ldi.sess_gen       = g_ldi.rsp_gen;
+        g_ldi.last_cert_tick = 0;
+        g_ldi.state          = LDI_ST_AUTHED;
+    }
+    taskEXIT_CRITICAL();
 }
 
 /**
@@ -1009,9 +1020,12 @@ static void cmd_init(channel_t *ch, void *data)
     /* 置 READY 前复检会话：锚点可能在门禁通过后被断链复位清掉（1AH 与定时复位
      * 的竞态）。不复检会得到「READY 且无锚点」的永久非法态：永不复位、0CH 退化为
      * Client 通道。复检不过时保持 AUTHED/UNINIT，3 秒内重发 0EH 重新认证（fail-closed）。 */
+    taskENTER_CRITICAL();
     if (all_ok && g_ldi.state == LDI_ST_AUTHED && g_ldi.sess_ch == ch &&
-        app_channel_link_gen((channel_id_t)g_ldi.sess_ch_id) == g_ldi.sess_gen)
+        g_ldi.sess_gen == g_ldi.rsp_gen && app_channel_get(ch->ch_id) == ch &&
+        app_channel_link_gen(ch->ch_id) == g_ldi.sess_gen)
         g_ldi.state = LDI_ST_READY;
+    taskEXIT_CRITICAL();
 }
 
 /**
@@ -1236,7 +1250,8 @@ static void cmd_search(channel_t *ch, void *data)
     uint16_t payload_len = sizeof(ldi_search_rsp_t);
     uint16_t frame_len   = (uint16_t)(sizeof(ldi_frame_t) + payload_len + 2);
 
-    osMutexAcquire(g_ldi.tx_lock, osWaitForever);
+    if (osMutexAcquire(g_ldi.tx_lock, osWaitForever) != osOK)
+        return;
     ldi_frame_t *frame = (ldi_frame_t *)g_ldi.tx_buf;
     frame->stx[0]      = 0xFF;
     frame->stx[1]      = 0xFF;
@@ -1258,8 +1273,7 @@ static void cmd_search(channel_t *ch, void *data)
      * 属架构改造，留作已知限制（doc/07）。 */
     app_udp_broadcast(g_ldi.tx_buf, frame_len);
 
-    if (ch != NULL && ch->ops != NULL && ch->ops->send != NULL)
-        (void)channel_send(ch, g_ldi.tx_buf, frame_len);
+    (void)channel_send_gen(ch, g_ldi.tx_buf, frame_len, g_ldi.rsp_gen);
 
     osMutexRelease(g_ldi.tx_lock);
 }

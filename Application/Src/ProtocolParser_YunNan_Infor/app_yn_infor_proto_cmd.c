@@ -33,7 +33,7 @@ bool yn_infor_font_cfg_load(void)
 }
 
 /* 发送缓冲留在 SRAM，不能把 CCM 任务栈或接收队列的指针交给网口。 */
-static void _reply(channel_t *ch, uint8_t code, const uint8_t *data, uint8_t len)
+static void _reply(const frame_msg_t *source, uint8_t code, const uint8_t *data, uint8_t len)
 {
     static uint8_t tx[YN_INFOR_NET_PAYLOAD_LEN + YN_INFOR_FRAME_OVERHEAD];
     if (len > YN_INFOR_NET_PAYLOAD_LEN)
@@ -43,10 +43,10 @@ static void _reply(channel_t *ch, uint8_t code, const uint8_t *data, uint8_t len
     tx[2] = len;
     memcpy(tx + YN_INFOR_DATA_OFFSET, data, len);
     tx[YN_INFOR_DATA_OFFSET + len] = YN_INFOR_ETX;
-    channel_send(ch, tx, len + YN_INFOR_FRAME_OVERHEAD);
+    channel_send_gen(source->ch, tx, len + YN_INFOR_FRAME_OVERHEAD, source->link_gen);
 }
 
-static void _query_ip(channel_t *ch)
+static void _query_ip(const frame_msg_t *source)
 {
     app_board_net_cfg_t cfg;
     uint8_t payload[YN_INFOR_NET_PAYLOAD_LEN] = {0};
@@ -57,10 +57,10 @@ static void _query_ip(channel_t *ch)
         payload[12] = (uint8_t)(cfg.port >> 8);
         payload[13] = (uint8_t)cfg.port;
     }
-    _reply(ch, YN_INFOR_PCMD_GET_IP_ACK, payload, sizeof(payload));
+    _reply(source, YN_INFOR_PCMD_GET_IP_ACK, payload, sizeof(payload));
 }
 
-static int _set_ip(channel_t *ch, const yn_infor_parsed_cmd_t *cmd)
+static int _set_ip(const frame_msg_t *source, const yn_infor_parsed_cmd_t *cmd)
 {
     const yn_infor_setip_t *p = &cmd->p.setip;
     app_board_net_cfg_t cfg;
@@ -71,7 +71,7 @@ static int _set_ip(channel_t *ch, const yn_infor_parsed_cmd_t *cmd)
         memcmp(cfg.ip, p->ip, 4) || memcmp(cfg.mask, p->mask, 4) || memcmp(cfg.gw, p->gw, 4))
         return YN_INFOR_EXEC_BAD_PARAM;
 
-    _reply(ch, cmd->cmd, cmd->data, YN_INFOR_NET_PAYLOAD_LEN);
+    _reply(source, cmd->cmd, cmd->data, YN_INFOR_NET_PAYLOAD_LEN);
     osDelay(100U);
     NVIC_SystemReset();
     return YN_INFOR_EXEC_OK;
@@ -266,7 +266,7 @@ static int _brightness(uint8_t level)
     return YN_INFOR_EXEC_OK;
 }
 
-int yn_infor_execute_cmd(channel_t *ch, const yn_infor_parsed_cmd_t *cmd)
+int yn_infor_execute_cmd(const frame_msg_t *source, const yn_infor_parsed_cmd_t *cmd)
 {
     if (!cmd || cmd->sta != YN_INFOR_PARSE_OK)
         return YN_INFOR_EXEC_NOT_RUN;
@@ -274,7 +274,7 @@ int yn_infor_execute_cmd(channel_t *ch, const yn_infor_parsed_cmd_t *cmd)
     switch (cmd->cmd) {
         case YN_INFOR_PCMD_HOST_QUERY: {
             const uint8_t ok = 0;
-            _reply(ch, cmd->cmd, &ok, 1U);
+            _reply(source, cmd->cmd, &ok, 1U);
             break;
         }
         case YN_INFOR_PCMD_SELF_CHECK:
@@ -309,18 +309,18 @@ int yn_infor_execute_cmd(channel_t *ch, const yn_infor_parsed_cmd_t *cmd)
             dev_io_flash_light((cmd->p.peripheral & 4U) != 0);
             break;
         case YN_INFOR_PCMD_QUERY_IP:
-            _query_ip(ch);
+            _query_ip(source);
             break;
         case YN_INFOR_PCMD_SET_IP:
-            return _set_ip(ch, cmd);
+            return _set_ip(source, cmd);
         case YN_INFOR_PCMD_FONT_SIZE:
             if (app_yn_infor_font_cfg_save(cmd->p.font.font_idx) != 0)
                 return YN_INFOR_EXEC_BAD_PARAM;
-            _reply(ch, cmd->cmd, cmd->data, 1U);
+            _reply(source, cmd->cmd, cmd->data, 1U);
             break;
         case YN_INFOR_PCMD_VERSION: {
             static uint8_t version[] = PROGRAM_CODE;
-            channel_send(ch, version, sizeof(version) - 1U);
+            channel_send_gen(source->ch, version, sizeof(version) - 1U, source->link_gen);
             return _display(cmd);
         }
         default:

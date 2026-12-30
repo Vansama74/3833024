@@ -95,6 +95,27 @@ static udp_channel_t s_udp_ch;
 /* 与最近一次收包的 src_ip、src_port 一起记录。 */
 static bool s_udp_rx_broadcast;
 
+/* pbuf_copy_partial 只复制内存。环缓跨尾部时按 offset 从链中继续取。 */
+static uint16_t udp_copy(const void *src, uint8_t *dst, uint16_t len, uint16_t offset)
+{
+    return pbuf_copy_partial(src, dst, len, offset);
+}
+
+static void udp_receive(udp_channel_t *udp, struct netbuf *buf)
+{
+    if (!buf->p || !buf->p->tot_len)
+        return;
+    const ip4_addr_t *addr = (const ip4_addr_t *)netbuf_fromaddr(buf);
+    udp->src_ip[0] = ip4_addr1(addr);
+    udp->src_ip[1] = ip4_addr2(addr);
+    udp->src_ip[2] = ip4_addr3(addr);
+    udp->src_ip[3] = ip4_addr4(addr);
+    udp->src_port = netbuf_fromport(buf);
+    if (udp == &s_udp_ch)
+        s_udp_rx_broadcast = (buf->p->flags & PBUF_FLAG_LLBCAST) != 0U;
+    (void)app_channel_dispatch_packet(&udp->me, buf->p, buf->p->tot_len, udp_copy);
+}
+
 /* ---- 广播发送 ----
  * 优先复用常驻通道 conn（udp_task 创建后已 ip_set_option(SOF_BROADCAST) 并
  * netconn_bind 驻留），不占 netconn 池——dev 共存构建 netconn 池已满
@@ -271,27 +292,10 @@ void udp_connect_task(void *argument)
 
     udp_channel_init(&s_udp_ch, conn, &g_udp_channel_tmpl);
 
-    channel_t *ch = &s_udp_ch.me;
     struct netbuf *buf;
     err_t err;
-
     while ((err = netconn_recv(conn, &buf)) == ERR_OK) {
-        void *data;
-        uint16_t len;
-        do {
-            netbuf_data(buf, &data, &len);
-            if (len > 0) {
-                const ip_addr_t *addr = netbuf_fromaddr(buf);
-                s_udp_ch.src_ip[0]    = ip4_addr1((const ip4_addr_t *)addr);
-                s_udp_ch.src_ip[1]    = ip4_addr2((const ip4_addr_t *)addr);
-                s_udp_ch.src_ip[2]    = ip4_addr3((const ip4_addr_t *)addr);
-                s_udp_ch.src_ip[3]    = ip4_addr4((const ip4_addr_t *)addr);
-                s_udp_ch.src_port     = netbuf_fromport(buf);
-                /* 以太网广播标记保存在首个 pbuf，遍历分片时仍读链首。 */
-                s_udp_rx_broadcast = buf->p != NULL && (buf->p->flags & PBUF_FLAG_LLBCAST) != 0U;
-                app_channel_dispatch(ch, (uint8_t *)data, len);
-            }
-        } while (netbuf_next(buf) >= 0);
+        udp_receive(&s_udp_ch, buf);
         netbuf_delete(buf);
     }
 
@@ -482,25 +486,10 @@ void udp_cq_connect_task(void *argument)
 
     udp_cq_channel_init(&s_udp_cq_ch, conn, &s_udp_cq_channel_tmpl);
 
-    channel_t *ch = &s_udp_cq_ch.me;
     struct netbuf *buf;
     err_t err;
-
     while ((err = netconn_recv(conn, &buf)) == ERR_OK) {
-        void *data;
-        uint16_t len;
-        do {
-            netbuf_data(buf, &data, &len);
-            if (len > 0) {
-                const ip_addr_t *addr = netbuf_fromaddr(buf);
-                s_udp_cq_ch.src_ip[0]    = ip4_addr1((const ip4_addr_t *)addr);
-                s_udp_cq_ch.src_ip[1]    = ip4_addr2((const ip4_addr_t *)addr);
-                s_udp_cq_ch.src_ip[2]    = ip4_addr3((const ip4_addr_t *)addr);
-                s_udp_cq_ch.src_ip[3]    = ip4_addr4((const ip4_addr_t *)addr);
-                s_udp_cq_ch.src_port     = netbuf_fromport(buf);
-                app_channel_dispatch(ch, (uint8_t *)data, len);
-            }
-        } while (netbuf_next(buf) >= 0);
+        udp_receive(&s_udp_cq_ch, buf);
         netbuf_delete(buf);
     }
 
@@ -688,25 +677,10 @@ void udp_gzol_connect_task(void *argument)
 
     udp_gzol_channel_init(&s_udp_gzol_ch, conn, &s_udp_gzol_channel_tmpl);
 
-    channel_t *ch = &s_udp_gzol_ch.me;
     struct netbuf *buf;
     err_t err;
-
     while ((err = netconn_recv(conn, &buf)) == ERR_OK) {
-        void *data;
-        uint16_t len;
-        do {
-            netbuf_data(buf, &data, &len);
-            if (len > 0) {
-                const ip_addr_t *addr = netbuf_fromaddr(buf);
-                s_udp_gzol_ch.src_ip[0] = ip4_addr1((const ip4_addr_t *)addr);
-                s_udp_gzol_ch.src_ip[1] = ip4_addr2((const ip4_addr_t *)addr);
-                s_udp_gzol_ch.src_ip[2] = ip4_addr3((const ip4_addr_t *)addr);
-                s_udp_gzol_ch.src_ip[3] = ip4_addr4((const ip4_addr_t *)addr);
-                s_udp_gzol_ch.src_port  = netbuf_fromport(buf);
-                app_channel_dispatch(ch, (uint8_t *)data, len);
-            }
-        } while (netbuf_next(buf) >= 0);
+        udp_receive(&s_udp_gzol_ch, buf);
         netbuf_delete(buf);
     }
 

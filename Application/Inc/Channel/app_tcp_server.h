@@ -2,9 +2,8 @@
  * @file    app_tcp_server.h
  * @brief   TCP 服务器通道 — 串行单客户端服务循环
  *
- * tcp_server_task: bind → listen → accept → 服务客户端（recv 循环）
- * → 客户端断开 → 回 accept 下一客户端。通道实例为文件级 static 单实例
- * （UAF 根治），app_channel_register/dispatch 协议不变。
+ * 静态通道一次服务一个客户端，仅服务任务可注销和销毁连接。
+ * 排队应答须携带接收时的连接代次，重连后实例地址不变。
  */
 
 #pragma once
@@ -20,7 +19,7 @@ typedef struct {
     void *conn; /**< 不透明句柄 (netconn) */
 } tcp_server_channel_t;
 
-extern const ch_ops_t tcp_ch_ops;
+extern const ch_ops_t tcp_ch_ops; /**< 仅供 Server 使用，保留原导出名 */
 extern channel_t g_tcp_server_channel_tmpl;
 
 extern osThreadId_t tcp_server_task_handle;

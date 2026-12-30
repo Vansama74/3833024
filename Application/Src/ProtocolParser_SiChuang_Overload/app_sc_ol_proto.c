@@ -42,7 +42,7 @@ static osMessageQueueId_t s_sc_ol_queue;
 #define SC_OL_QUEUE_DEPTH (8U)
 /* 契约：payload 上限须 ≤ 串口 RB 容量（越限被 RB 截断，静默收错帧），
  * 详见 doc/08_协议模块接入规则/01_通用规则与模块骨架.md §4。 */
-/* 队列控制块/队列体落 CCM：8×263B=2104B，SRAM 余量仅数百 B，而队列只被
+/* 队列控制块/队列体落 CCM：8×267B=2136B，SRAM 余量仅数百 B，而队列只被
  * CPU 访问（不经 DMA），与 GZ_OL/YN_OL 同口径；CCM 当前余约 9.98KB。 */
 [[gnu::section(".ccmram")]] static StaticQueue_t s_sc_ol_queue_cb;
 [[gnu::section(".ccmram")]] static uint8_t s_sc_ol_queue_buf[SC_OL_QUEUE_DEPTH * SC_OL_MSG_SIZE];
@@ -150,7 +150,7 @@ static proto_probe_sta_t sc_ol_probe_frame(const channel_t *ch, const ring_buffe
 void sc_ol_proto_handle_task(void *argument)
 {
     (void)argument;
-    static uint8_t msg_buf[SC_OL_MSG_SIZE];
+    static _Alignas(frame_msg_t) uint8_t msg_buf[SC_OL_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
     for (;;) {
         if (osOK != osMessageQueueGet(s_sc_ol_queue, msg, NULL, osWaitForever)) {

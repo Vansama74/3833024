@@ -43,7 +43,7 @@ static volatile bool s_yn_ol_selftest_abort;
 /* ---- 应答组帧 ---- */
 
 /** @brief 构造并发送应答帧（`{` + cmd + len + payload + `}`；单播回源，resp ≤14B）。 */
-static void _yn_ol_send_frame(channel_t *ch, uint8_t cmd, const uint8_t *payload, uint16_t payload_len)
+static void _yn_ol_send_frame(const frame_msg_t *source, uint8_t cmd, const uint8_t *payload, uint16_t payload_len)
 {
     /* 静态缓冲（SRAM）：channel_send 走网口时是 zero-copy（netbuf_ref 只登记指针），
      * 任务栈在 CCMRAM，ETH DMA 不可访问 → 栈数组会在绑 UDP 时打死网口。 */
@@ -58,7 +58,7 @@ static void _yn_ol_send_frame(channel_t *ch, uint8_t cmd, const uint8_t *payload
         memcpy(&buf[YN_OL_DATA_OFFSET], payload, payload_len);
     buf[YN_OL_HEAD_LEN + payload_len] = YN_OL_ETX;
 
-    channel_send(ch, buf, (uint16_t)(YN_OL_HEAD_LEN + payload_len + 1U));
+    channel_send_gen(source->ch, buf, (uint16_t)(YN_OL_HEAD_LEN + payload_len + 1U), source->link_gen);
 }
 
 /**
@@ -188,14 +188,14 @@ static void _yn_ol_clear_screen(dev_display_t *d)
 
 /**
  * @brief  执行 '1' 主机查询：回固定「状态正常」应答帧 `7B 31 01 00 7D`。
- * @param  ch  源通道（应答回源）。
+ * @param  source  源通道（应答回源）。
  * @return YN_OL_EXEC_OK。
  * @note   文档定义正常/异常两种应答；本设备恒正常（异常无触发条件，同云南常规 '1' 口径）。
  */
-static int _yn_ol_exec_host_query(channel_t *ch)
+static int _yn_ol_exec_host_query(const frame_msg_t *source)
 {
     const uint8_t sta[1] = {0x00U}; /* 00 = 状态正常 */
-    _yn_ol_send_frame(ch, (uint8_t)YN_OL_PCMD_HOST_QUERY, sta, sizeof(sta));
+    _yn_ol_send_frame(source, (uint8_t)YN_OL_PCMD_HOST_QUERY, sta, sizeof(sta));
     return YN_OL_EXEC_OK;
 }
 
@@ -455,12 +455,12 @@ static int _yn_ol_exec_peripheral(uint8_t ctrl)
 /**
  * @brief  执行 0x47 修改 IP：写 Sector1 `port`（保留 `udp_port`）→ 应答 0x51 回显 →
  *         `osDelay(100)` 后软复位（STD 约定「改 IP/端口重启生效」）。
- * @param  ch   来源通道。
+ * @param  source   来源通道。
  * @param  cmd  解析结果（`p.setip` 为 14B 网络参数）。
  * @note   0x51 回执 + 软复位为已裁决行为（文档未定义 0x47 应答/复位；对齐 GZ_OL `0x40`，详见
  *         doc/15_云南治超屏协议/README.md §8 裁决 3）。
  */
-static int _yn_ol_exec_set_ip(channel_t *ch, const yn_ol_parsed_cmd_t *cmd)
+static int _yn_ol_exec_set_ip(const frame_msg_t *source, const yn_ol_parsed_cmd_t *cmd)
 {
     const yn_ol_setip_t *p = &cmd->p.setip;
 
@@ -479,7 +479,7 @@ static int _yn_ol_exec_set_ip(channel_t *ch, const yn_ol_parsed_cmd_t *cmd)
     memcpy(&payload[8], p->gw, 4);
     payload[12] = (uint8_t)(p->port >> 8); /* 与请求同序 BE16（契约 ①） */
     payload[13] = (uint8_t)(p->port & 0xFFU);
-    _yn_ol_send_frame(ch, (uint8_t)YN_OL_PCMD_GET_IP_ACK, payload, YN_OL_NET_PAYLOAD_LEN);
+    _yn_ol_send_frame(source, (uint8_t)YN_OL_PCMD_GET_IP_ACK, payload, YN_OL_NET_PAYLOAD_LEN);
 
     osDelay(100); /* 9600bps 下 18B ≈ 19ms，取 100ms 余量后软复位（STD 约定重启生效） */
     NVIC_SystemReset();
@@ -488,17 +488,17 @@ static int _yn_ol_exec_set_ip(channel_t *ch, const yn_ol_parsed_cmd_t *cmd)
 
 /**
  * @brief  执行 0x48 查询 IP：读 Sector1 net_cfg → 应答 0x51 帧（14B，单播回源）。
- * @param  ch  来源通道。
+ * @param  source  来源通道。
  * @return YN_OL_EXEC_OK。
  * @note   记录无效时回全 0（全 0 = 尚未配置，诚实回显）。
  */
-static int _yn_ol_exec_get_ip(channel_t *ch)
+static int _yn_ol_exec_get_ip(const frame_msg_t *source)
 {
     uint8_t payload[YN_OL_NET_PAYLOAD_LEN] = {0};
     (void)_yn_ol_net_payload(payload);
 
 
-    _yn_ol_send_frame(ch, (uint8_t)YN_OL_PCMD_GET_IP_ACK, payload, YN_OL_NET_PAYLOAD_LEN);
+    _yn_ol_send_frame(source, (uint8_t)YN_OL_PCMD_GET_IP_ACK, payload, YN_OL_NET_PAYLOAD_LEN);
     return YN_OL_EXEC_OK;
 }
 
@@ -523,14 +523,14 @@ static int _yn_ol_exec_screen_param(const yn_ol_screen_param_t *p)
 
 /**
  * @brief  执行 0x02 获取版本号：回裸 ASCII PROGRAM_CODE + 屏显「版本:PROGRAM_CODE」。
- * @param  ch  源通道。
+ * @param  source  源通道。
  * @return YN_OL_EXEC_OK；YN_OL_EXEC_NO_DISPLAY = 仅屏显部分跳过（版本串已回）。
  * @note   回编译期常量 PROGRAM_CODE（唯一固件身份真源，沿云南/贵州常规裁决口径）；
  *         屏显格式沿贵州常规先例（`版本:` 前缀 + FONT_SELF_ADAPT 居中）。
  */
-static int _yn_ol_exec_version(channel_t *ch)
+static int _yn_ol_exec_version(const frame_msg_t *source)
 {
-    channel_send(ch, (uint8_t *)PROGRAM_CODE, sizeof(PROGRAM_CODE) - 1U);
+    channel_send_gen(source->ch, (uint8_t *)PROGRAM_CODE, sizeof(PROGRAM_CODE) - 1U, source->link_gen);
 
     dev_display_t *d = dev_display_get();
     if (d == nullptr)
@@ -581,12 +581,12 @@ font_type_t yn_ol_current_font_type(void)
 
 /**
  * @brief  执行云南治超屏协议命令。
- * @param  ch   当前通道。
+ * @param  source   当前通道。
  * @param  cmd  解析后的命令结构体。
  * @return yn_ol_exec_ret_t（0 = 已执行；<0 = 未执行/未生效原因，供调试器观察）。
  * @note   仅 '1'、0x48、0x47（→0x51）产生上行；其余单向执行不回；解析失败静默丢弃。
  */
-int yn_ol_execute_cmd(channel_t *ch, const yn_ol_parsed_cmd_t *cmd)
+int yn_ol_execute_cmd(const frame_msg_t *source, const yn_ol_parsed_cmd_t *cmd)
 {
     if (cmd == nullptr || cmd->sta != YN_OL_PARSE_OK)
         return YN_OL_EXEC_NOT_RUN;
@@ -597,7 +597,7 @@ int yn_ol_execute_cmd(channel_t *ch, const yn_ol_parsed_cmd_t *cmd)
 
     switch (cmd->cmd) {
         case YN_OL_PCMD_HOST_QUERY:
-            return _yn_ol_exec_host_query(ch);
+            return _yn_ol_exec_host_query(source);
         case YN_OL_PCMD_SELF_CHECK:
             return _yn_ol_exec_self_check();
         case YN_OL_PCMD_ONE_LINE:
@@ -618,15 +618,15 @@ int yn_ol_execute_cmd(channel_t *ch, const yn_ol_parsed_cmd_t *cmd)
         case YN_OL_PCMD_CLEAR_ROW6:
             return _yn_ol_exec_clear_row(cmd->p.clear_row);
         case YN_OL_PCMD_SET_IP:
-            return _yn_ol_exec_set_ip(ch, cmd);
+            return _yn_ol_exec_set_ip(source, cmd);
         case YN_OL_PCMD_GET_IP:
-            return _yn_ol_exec_get_ip(ch);
+            return _yn_ol_exec_get_ip(source);
         case YN_OL_PCMD_SCREEN_PARAM:
             return _yn_ol_exec_screen_param(&cmd->p.screen);
         case YN_OL_PCMD_FILL_ALL:
             return _yn_ol_exec_fill_all(cmd->p.fill_color);
         case YN_OL_PCMD_VERSION:
-            return _yn_ol_exec_version(ch);
+            return _yn_ol_exec_version(source);
         default:
             return YN_OL_EXEC_NOT_MATCH; /* 0x51 等仅出站命令字：解析即丢弃，理论不可达 */
     }

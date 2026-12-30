@@ -154,7 +154,8 @@ typedef enum {
 
 typedef struct {
     ldi_state_t state;
-    uint8_t rsp_seq; // 响应序号（探头保存，回显 host 请求帧）
+    uint8_t rsp_seq;  // 处理任务回显请求序号
+    uint32_t rsp_gen; // 仅由处理任务读写，定时上报独立传入代次
     uint8_t rpt_seq; // 主动上报序号计数器（→ 0x10, 0x20...）
 
     app_flash_ldi_cfg_info_t cfg; // RAM 镜像 — LDI 运行态配置（网络四项真源在 Sector1）
@@ -179,8 +180,11 @@ extern ldi_ctx_t g_ldi;
 
 void ldi_ctx_init(ldi_ctx_t *self);
 
-/** @brief 将组好的响应帧交给独立 TX 任务发送（拷贝入队即返回，不在调用方阻塞） */
-void ldi_tx_enqueue(channel_t *ch, const uint8_t *frame, uint16_t len);
+/** @brief 将组好的响应帧按值交给独立 TX 任务，队列满时丢弃。
+ *  @pre 调用者须持有 g_ldi.tx_lock，保护组帧缓冲和共用的入队暂存项。
+ *  @param gen 取帧或选定主动上报通道时保存的代次。
+ */
+void ldi_tx_enqueue(channel_t *ch, uint32_t gen, const uint8_t *frame, uint16_t len);
 
 /**
  * @brief 以 Sector1 net_cfg 为单一真源刷新 LDI 运行态网络字段（IP/掩码/网关/配置端口）

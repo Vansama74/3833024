@@ -24,6 +24,8 @@ __attribute__((used)) char g_brace_proto_guard;
 
 RB_PROVIDE_WEAK(rb_provide_rs485, RB_SIZE_RS485);
 RB_PROVIDE_WEAK(rb_provide_rs232, RB_SIZE_RS232);
+RB_PROVIDE_WEAK(rb_provide_tcp_server, RB_SIZE_TCP);
+RB_PROVIDE_WEAK(rb_provide_tcp_client, RB_SIZE_TCP);
 
 static osMessageQueueId_t s_yn_infor_queue;
 
@@ -82,17 +84,19 @@ static void _bind(ring_buffer_t *rb, channel_id_t channel)
 static void yn_infor_proto_handle_task(void *argument)
 {
     (void)argument;
-    [[gnu::section(".ccmram")]] static uint8_t msg_buf[YN_INFOR_MSG_SIZE]
+    [[gnu::section(".ccmram")]] static _Alignas(frame_msg_t) uint8_t msg_buf[YN_INFOR_MSG_SIZE]
         __attribute__((aligned(4)));
     frame_msg_t *msg = (frame_msg_t *)(void *)msg_buf;
 
     for (;;) {
         if (osOK != osMessageQueueGet(s_yn_infor_queue, msg, NULL, osWaitForever))
             continue;
+        if (!app_frame_current(msg))
+            continue;
 
         const yn_infor_parsed_cmd_t cmd = yn_infor_parse_frame(msg->data, (uint16_t)msg->data_len);
         if (cmd.sta == YN_INFOR_PARSE_OK)
-            (void)yn_infor_execute_cmd(msg->ch, &cmd);
+            (void)yn_infor_execute_cmd(msg, &cmd);
     }
 }
 
@@ -115,9 +119,9 @@ void yn_infor_proto_init(void)
 
     _bind(app_proto_acquire_buf(RB_SLOT_RS485, RB_SIZE_RS485), CH_ID_RS485);
     _bind(app_proto_acquire_buf(RB_SLOT_RS232, RB_SIZE_RS232), CH_ID_RS232);
-    /* TCP 通道分别注册，复用 IAP 等模块提供的网口物理缓冲。 */
-    ring_buffer_t *net = app_proto_acquire_buf(RB_SLOT_RJ45, RB_SIZE_RJ45);
-    _bind(net, CH_ID_TCP_SERVER);
-    _bind(net, CH_ID_TCP_CLIENT);
+    proto_mask_t server = app_proto_register_channel(yn_infor_probe_frame, CH_ID_TCP_SERVER);
+    proto_mask_t client = app_proto_register_channel(yn_infor_probe_frame, CH_ID_TCP_CLIENT);
+    app_proto_set_frame_queue(server, s_yn_infor_queue);
+    app_proto_set_frame_queue(client, s_yn_infor_queue);
 }
 sw_app_initcall(yn_infor_proto_init);
