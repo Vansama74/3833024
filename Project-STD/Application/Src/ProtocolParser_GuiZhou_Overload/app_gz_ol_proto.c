@@ -20,9 +20,11 @@
  * doc/06_SRAM内部分数据迁移/04_current_memory_occupancy.md §8） */
 PL_TASK_STATIC_STORAGE(gz_ol_handle, 256);
 
-/* RS485/RS232 槽体与同槽协议 weak 合并；RJ45 槽体由 IAP/LDI/CQ 提供，本模块只 acquire 不 provide */
+/* 每个逻辑通道按需提供一个静态环缓。 */
 RB_PROVIDE_WEAK(rb_provide_rs485, RB_SIZE_RS485);
 RB_PROVIDE_WEAK(rb_provide_rs232, RB_SIZE_RS232);
+RB_PROVIDE_WEAK(rb_provide_udp, RB_SIZE_RJ45);
+RB_PROVIDE_WEAK(rb_provide_udp_gzol, RB_SIZE_RJ45);
 
 static proto_mask_t s_gz_ol_mask;         /* CH_ID_RS485（RS485 槽 RB） */
 static proto_mask_t s_gz_ol_mask_rs232;   /* CH_ID_RS232（RS232 槽 RB） */
@@ -70,19 +72,8 @@ void gz_ol_proto_init(void)
             app_proto_bind_channel(s_gz_ol_mask_rs232, CH_ID_RS232);
     }
 
-    /* 网口槽（CH_ID_UDP = 10011）：独立 mask 挂 RJ45 RB；无提供者 → 静默跳过网口绑定 */
-    ring_buffer_t *rb_rj45 = app_proto_acquire_buf(RB_SLOT_RJ45, RB_SIZE_RJ45);
-    if (rb_rj45 != nullptr) {
-        s_gz_ol_mask_udp = app_proto_register(gz_ol_probe_frame, rb_rj45);
-        if (s_gz_ol_mask_udp != 0)
-            app_proto_bind_channel(s_gz_ol_mask_udp, CH_ID_UDP);
-
-        /* GZ_OL 专用业务口：端口 = Sector1 `net_cfg.port`（`0x40` 改端口即改此口，契约 ②）；
-         * 同槽 IAP/LDI/CQ 与本 probe 首字节双向快拒（判据见 `doc/14_贵州治超屏协议/README.md` §13）。 */
-        s_gz_ol_mask_gzol = app_proto_register(gz_ol_probe_frame, rb_rj45);
-        if (s_gz_ol_mask_gzol != 0)
-            app_proto_bind_channel(s_gz_ol_mask_gzol, CH_ID_UDP_GZOL);
-    }
+    s_gz_ol_mask_udp = app_proto_register_channel(gz_ol_probe_frame, CH_ID_UDP);
+    s_gz_ol_mask_gzol = app_proto_register_channel(gz_ol_probe_frame, CH_ID_UDP_GZOL);
 
     s_gz_ol_queue = osMessageQueueNew(GZ_OL_QUEUE_DEPTH, GZ_OL_MSG_SIZE, &s_gz_ol_queue_attr);
     app_proto_set_frame_queue(s_gz_ol_mask, s_gz_ol_queue);
@@ -168,11 +159,13 @@ static proto_probe_sta_t gz_ol_probe_frame(const channel_t *ch, const ring_buffe
 void gz_ol_proto_handle_task(void *argument)
 {
     (void)argument;
-    [[gnu::section(".ccmram")]] static uint8_t msg_buf[GZ_OL_MSG_SIZE];
+    [[gnu::section(".ccmram")]] static _Alignas(frame_msg_t) uint8_t msg_buf[GZ_OL_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
 
     for (;;) {
         if (osOK != osMessageQueueGet(s_gz_ol_queue, msg, NULL, osWaitForever))
+            continue;
+        if (!app_frame_current(msg))
             continue;
 
         /* 源固件语义：收到任何数据即开启自动调光（0x80 的挂起副作用在下帧被解除） */

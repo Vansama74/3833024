@@ -17,12 +17,16 @@
  *  1-577 模组参数 — P5 户外全彩
  *
  *  单模块 64x32 像素，HUB75 2 通道/模块，ABC 1/8 扫描。
- *  改 MODULE_ROWS / MODULE_COLS 即可切换拼屏（如 1x1 → 64x32，3x3 → 192x96）。
+ *  EIDE 可覆盖 _1_577_MODULE_ROWS（水平模块数）和 _1_577_MODULE_COLS（垂直模块数）。
  * ================================================================ */
 #define MODULE_CODE                "1000000577"
 
+#ifndef _1_577_MODULE_ROWS
 #define _1_577_MODULE_ROWS         (2U)  /* 每行模块数（水平） */
+#endif
+#ifndef _1_577_MODULE_COLS
 #define _1_577_MODULE_COLS         (1U)  /* 每列模块数（垂直） */
+#endif
 #define _1_577_MODULE_PIXEL_ROW    (64U) /* 单模块每行的像素个数 */
 #define _1_577_MODULE_PIXEL_COL    (32U) /* 单模块每列的像素个数 */
 #define _1_577_CHANNELS_PER_MODULE (2U)  /* 每模块通道数（R1G1B1 + R2G2B2） */

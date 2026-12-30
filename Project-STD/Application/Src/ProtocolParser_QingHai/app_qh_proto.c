@@ -32,9 +32,10 @@ PL_TASK_STATIC_STORAGE(qh_handle, 256);
 __attribute__((used)) char g_brace_proto_guard;
 #endif
 
-/* 地区协议通道 RB：与 RLS（485）等同槽 weak 合并；RJ45 槽由 IAP/LDI/CQ 提供，本模块只 acquire */
+/* 每个逻辑通道按需提供一个静态环缓。 */
 RB_PROVIDE_WEAK(rb_provide_rs485, RB_SIZE_RS485);
 RB_PROVIDE_WEAK(rb_provide_rs232, RB_SIZE_RS232);
+RB_PROVIDE_WEAK(rb_provide_udp, RB_SIZE_RJ45);
 
 static proto_mask_t s_qh_mask;        /* CH_ID_RS485 */
 static proto_mask_t s_qh_mask_rs232;  /* CH_ID_RS232 */
@@ -63,7 +64,7 @@ static proto_probe_sta_t qh_proto_probe_frame(const channel_t *ch, const ring_bu
 /**
  * @brief  青海协议模块初始化入口。
  * @note   通过 initcall 自动注册到系统启动流程，负责：
- *         1. 申请 RS485 / RS232 / RJ45 物理通道 RB
+ *         1. 申请 RS485 / RS232 / UDP 通道 RB
  *         2. 注册协议探测器到多协议分发器（每通道一个独立 mask）
  *         3. 绑定 RS485 + RS232 + UDP(10011)
  *         4. 创建协议消息队列与处理任务
@@ -89,13 +90,7 @@ void qh_proto_init(void)
             app_proto_bind_channel(s_qh_mask_rs232, CH_ID_RS232);
     }
 
-    /* 网口槽（CH_ID_UDP = 10011）：独立 mask 挂 RJ45 RB；无提供者 → 静默跳过网口绑定 */
-    ring_buffer_t *rb_rj45 = app_proto_acquire_buf(RB_SLOT_RJ45, RB_SIZE_RJ45);
-    if (rb_rj45 != nullptr) {
-        s_qh_mask_udp = app_proto_register(qh_proto_probe_frame, rb_rj45);
-        if (s_qh_mask_udp != 0)
-            app_proto_bind_channel(s_qh_mask_udp, CH_ID_UDP);
-    }
+    s_qh_mask_udp = app_proto_register_channel(qh_proto_probe_frame, CH_ID_UDP);
 
     s_qh_queue = osMessageQueueNew(QH_QUEUE_DEPTH, QH_MSG_SIZE, &s_qh_queue_attr);
     app_proto_set_frame_queue(s_qh_mask, s_qh_queue);
@@ -173,12 +168,14 @@ static proto_probe_sta_t qh_proto_probe_frame(const channel_t *ch, const ring_bu
 void qh_proto_handle_task(void *argument)
 {
     (void)argument;
-    static uint8_t msg_buf[QH_MSG_SIZE];
+    static _Alignas(frame_msg_t) uint8_t msg_buf[QH_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
     for (;;) {
         if (osOK != osMessageQueueGet(s_qh_queue, msg, NULL, osWaitForever)) {
             continue;
         }
+        if (!app_frame_current(msg))
+            continue;
         qh_parsed_cmd_t cmd = qh_parse_frame(msg->data, msg->data_len);
         qh_execute_cmd(msg->ch, &cmd);
     }

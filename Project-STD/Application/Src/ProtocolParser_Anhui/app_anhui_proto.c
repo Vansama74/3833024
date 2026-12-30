@@ -160,7 +160,7 @@ void anhui_proto_handle_task(void *argument)
 {
     (void)argument;
     /* 帧接收缓冲：静态 SRAM，不入栈 */
-    static uint8_t msg_buf[ANHUI_MSG_SIZE];
+    static _Alignas(frame_msg_t) uint8_t msg_buf[ANHUI_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
     for (;;) {
         if (osOK != osMessageQueueGet(s_anhui_queue, msg, NULL, osWaitForever)) {

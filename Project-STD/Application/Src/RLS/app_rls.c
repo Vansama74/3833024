@@ -51,7 +51,7 @@ const osThreadAttr_t rls_task_attr = {
 void rls_handle_task(void *argument)
 {
     (void)argument;
-    static uint8_t _msg_buf[RLS_MSG_SIZE];
+    static _Alignas(frame_msg_t) uint8_t _msg_buf[RLS_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)_msg_buf;
     g_rls_msg_queue  = osMessageQueueNew(RLS_QUEUE_DEPTH, RLS_MSG_SIZE, &s_rls_queue_attr);
     app_proto_set_frame_queue(s_rls_mask, g_rls_msg_queue);

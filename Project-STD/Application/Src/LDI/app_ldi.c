@@ -1,5 +1,6 @@
 #include "app_ldi.h"
 #include "FreeRTOS.h"
+#include "task.h"
 #include "initcall.h"
 #include "main.h" /* RTC_BKP_DR13（Bootloader 配置重建标志） */
 
@@ -24,10 +25,9 @@ PL_TASK_STATIC_STORAGE(ldi_timer, 256);
 #include "pl_net.h"
 #include "pl_rtc.h"
 
-/* RJ45 物理通道 RB：与 IAP/MQTT 等同槽 weak 合并。
- * 三逻辑通道（TCP Server / TCP Client / UDP）共享同一物理 RB，必须带来源标记，
- * 帧归属才能按字节记录而不是按通知通道（N-B2-1 事故实证）。 */
-RB_PROVIDE_WEAK_OWNER(rb_provide_rj45, RB_SIZE_RJ45);
+RB_PROVIDE_WEAK(rb_provide_tcp_server, RB_SIZE_TCP);
+RB_PROVIDE_WEAK(rb_provide_tcp_client, RB_SIZE_TCP);
+RB_PROVIDE_WEAK(rb_provide_udp, RB_SIZE_RJ45);
 
 /* ---- LDI 健康心跳（喂狗门控用）：定时任务每秒 +1，停摆即系统级异常 ---- */
 volatile uint32_t g_ldi_hb;
@@ -66,6 +66,7 @@ static const osMessageQueueAttr_t s_ldi_queue_attr = {
 #define LDI_TX_QUEUE_DEPTH (4U)
 typedef struct {
     channel_t *ch;
+    uint32_t   gen;
     uint16_t   len;
     uint8_t    data[LDI_TX_BUF_SIZE];
 } ldi_tx_item_t;
@@ -96,18 +97,21 @@ static void ldi_tx_task(void *argument)
     static ldi_tx_item_t item;
     for (;;) {
         if (osMessageQueueGet(s_tx_queue, &item, nullptr, osWaitForever) == osOK) {
-            /* 阻塞发送只允许发生在这里；channel_send 对已注销通道（ops==null）返回 -1 */
-            (void)channel_send(item.ch, item.data, item.len);
+            /* 阻塞发送只允许发生在这里；入队时的连接已注销或重连则拒发 */
+            (void)channel_send_gen(item.ch, item.data, item.len, item.gen);
         }
     }
 }
 
-void ldi_tx_enqueue(channel_t *ch, const uint8_t *frame, uint16_t len)
+void ldi_tx_enqueue(channel_t *ch, uint32_t gen, const uint8_t *frame, uint16_t len)
 {
-    ldi_tx_item_t item;
+    /* 唯一调用点持 tx_lock，队列按值复制。此暂存项只供 CPU 访问，
+     * 实际 DMA 发送由 ldi_tx_task 的 SRAM 副本承担。 */
+    [[gnu::section(".ccmram")]] static ldi_tx_item_t item;
     if (s_tx_queue == nullptr || len > LDI_TX_BUF_SIZE)
         return;
     item.ch  = ch;
+    item.gen = gen;
     item.len = len;
     memcpy(item.data, frame, len);
     /* 队列满丢帧：0CH 是周期帧允许丢；命令应答由平台重试兜底 */
@@ -489,29 +493,16 @@ bool ldi_sync_net_from_board_cfg(void)
     return true;
 }
 
-/* ---- 协议自注册：仅 RJ45（TCP/UDP 逻辑通道共享同一物理 RB，链式探测）---- */
+/* ---- 协议自注册：仅 RJ45（TCP 两端和 UDP 各自注册，按通道探测）---- */
 static proto_mask_t s_ldi_mask_tcp_server;
 static proto_mask_t s_ldi_mask_tcp_client;
 static proto_mask_t s_ldi_mask_udp;
 
 static void ldi_module_init(void)
 {
-    ring_buffer_t *rb = app_proto_acquire_buf(RB_SLOT_RJ45, RB_SIZE_RJ45);
-    if (rb == nullptr)
-        return;
-
-    /* 每逻辑通道独立 mask，共享同一 RJ45 RB（禁止单 mask 绑多通道） */
-    s_ldi_mask_tcp_server = app_proto_register(ldi_probe_frame, rb);
-    if (s_ldi_mask_tcp_server != 0)
-        app_proto_bind_channel(s_ldi_mask_tcp_server, CH_ID_TCP_SERVER);
-
-    s_ldi_mask_tcp_client = app_proto_register(ldi_probe_frame, rb);
-    if (s_ldi_mask_tcp_client != 0)
-        app_proto_bind_channel(s_ldi_mask_tcp_client, CH_ID_TCP_CLIENT);
-
-    s_ldi_mask_udp = app_proto_register(ldi_probe_frame, rb);
-    if (s_ldi_mask_udp != 0)
-        app_proto_bind_channel(s_ldi_mask_udp, CH_ID_UDP);
+    s_ldi_mask_tcp_server = app_proto_register_channel(ldi_probe_frame, CH_ID_TCP_SERVER);
+    s_ldi_mask_tcp_client = app_proto_register_channel(ldi_probe_frame, CH_ID_TCP_CLIENT);
+    s_ldi_mask_udp = app_proto_register_channel(ldi_probe_frame, CH_ID_UDP);
 
     if (s_ldi_mask_tcp_server == 0 && s_ldi_mask_tcp_client == 0 && s_ldi_mask_udp == 0)
         return;
@@ -558,6 +549,30 @@ const osThreadAttr_t ldi_tx_task_attr = {
 /* ================================================================
  *  状态门禁
  * ================================================================ */
+
+/* 在任务临界区内调用。收帧和每秒轮询都核对锚点，防止重连后的首帧
+ * 在下一个定时节拍前沿用旧 READY。只读注册表，不等待锁、不收发。 */
+static bool ldi_expire_session(void)
+{
+    channel_id_t id = (channel_id_t)g_ldi.sess_ch_id;
+    if (g_ldi.sess_ch == nullptr) {
+        if (g_ldi.state == LDI_ST_UNINIT)
+            return false;
+    } else {
+        const channel_t *cur = app_channel_get(id);
+        if (cur != nullptr && cur == g_ldi.sess_ch && cur->state == CH_STATE_UP &&
+            app_channel_link_gen(id) == g_ldi.sess_gen)
+            return false;
+    }
+
+    g_ldi.state          = LDI_ST_UNINIT;
+    g_ldi.sess_ch        = nullptr;
+    g_ldi.sess_ch_id     = 0;
+    g_ldi.sess_gen       = 0;
+    g_ldi.last_cert_tick = 0;
+    g_ldi.last_rpt_tick  = 0;
+    return true;
+}
 
 static bool ldi_cmd_allowed(ldi_state_t state, uint8_t cmd)
 {
@@ -638,7 +653,7 @@ void ldi_build_ctrl_rsp_head(ldi_ctrl_head_t *head, uint8_t cmd_type)
 void ldi_handle_task(void *argument)
 {
     (void)argument;
-    static uint8_t _msg_buf[LDI_MSG_SIZE];
+    static _Alignas(frame_msg_t) uint8_t _msg_buf[LDI_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)_msg_buf;
     g_ldi_msg_queue = osMessageQueueNew(LDI_QUEUE_DEPTH, LDI_MSG_SIZE, &s_ldi_queue_attr);
     if (s_ldi_mask_tcp_server != 0)
@@ -651,17 +666,27 @@ void ldi_handle_task(void *argument)
     for (;;) {
         if (osOK != osMessageQueueGet(g_ldi_msg_queue, msg, NULL, osWaitForever))
             continue;
+        if (!app_frame_current(msg))
+            continue;
 
         ldi_frame_t *ldi_frame   = (ldi_frame_t *)msg->data;
         ldi_req_head_t *req_head = (ldi_req_head_t *)ldi_frame->data_crc;
 
         /* 从已读帧中保存序号用于响应回显（从 probe 移至此处，消除 probe 副作用） */
         g_ldi.rsp_seq = ldi_frame->seq;
+        g_ldi.rsp_gen = msg->link_gen;
 
         /* 状态门禁：拒绝的命令不能静默丢帧——1AH/1BH 由平台按 device_num 解析应答，
          * 无回应会被判超时；其余方向（设备上报 / 平台对上报的应答）协议无应答约定，
          * 维持静默。应答构造与方向判定见 app_ldi_cmd.c: ldi_gate_reject_rsp()。 */
-        if (!ldi_cmd_allowed(g_ldi.state, req_head->cmd_type)) {
+        taskENTER_CRITICAL();
+        (void)ldi_expire_session();
+        bool current = app_frame_current(msg);
+        bool allowed = ldi_cmd_allowed(g_ldi.state, req_head->cmd_type);
+        taskEXIT_CRITICAL();
+        if (!current)
+            continue;
+        if (!allowed) {
             ldi_gate_reject_rsp(msg->ch, req_head->cmd_type);
             continue;
         }
@@ -876,57 +901,33 @@ void ldi_timer_task(void *argument)
             app_ldi_etc_heartbeat();
         }
 
-        /* ---- 非法态自愈：AUTHED/READY 但锚点已空（1AH 与断链复位的竞态残留，
-         * 或锚定字段被异常清空）→ 拉回 UNINIT，3 秒内重发 0EH 重新认证 ---- */
-        if (g_ldi.sess_ch == nullptr && g_ldi.state != LDI_ST_UNINIT) {
-            g_ldi.state          = LDI_ST_UNINIT;
-            g_ldi.last_cert_tick = 0;
-            g_ldi.last_rpt_tick  = 0;
-            continue;
-        }
-
-        /* ---- 断链复位（边沿触发，只执行一次）----
-         * 会话锚点记录认证成功时的通道实例；该实例被销毁/替换/不再 UP，或注册
-         * 代次变化（同一静态实例被复用重连）即视为会话失效。复位后锚点清零，
-         * 下一次循环不再命中（= 边沿而非电平）。会话通道可能随时被连接任务
-         * 销毁，故实例指针只用于比较，不复用发送。 */
-        const channel_t *cur = (g_ldi.sess_ch_id != 0)
-                                   ? app_channel_get((channel_id_t)g_ldi.sess_ch_id)
-                                   : app_channel_get(CH_ID_TCP_CLIENT);
-
-        if (g_ldi.sess_ch != nullptr &&
-            (cur != g_ldi.sess_ch || cur == nullptr || cur->state != CH_STATE_UP ||
-             app_channel_link_gen((channel_id_t)g_ldi.sess_ch_id) != g_ldi.sess_gen)) {
-            g_ldi.state          = LDI_ST_UNINIT;
-            g_ldi.sess_ch        = nullptr;
-            g_ldi.sess_ch_id     = 0;
-            g_ldi.last_cert_tick = 0;
-            g_ldi.last_rpt_tick  = 0;
-            continue;
-        }
-
-        /* ---- 发送通道：会话锚点优先，无锚点回退 TCP Client（保持既有口径）---- */
-        channel_t *ch = (g_ldi.sess_ch != nullptr)
-                            ? app_channel_get((channel_id_t)g_ldi.sess_ch_id)
-                            : app_channel_get(CH_ID_TCP_CLIENT);
-        if (ch == nullptr || ch->state != CH_STATE_UP)
-            continue;
-
+        /* 失效检查、选路和定时标记一起更新。组帧及入队必须在临界区外。 */
         uint32_t now = osKernelGetTickCount();
+        channel_t *ch = nullptr;
+        uint32_t gen = 0;
+        bool cert = false;
 
-        if (g_ldi.state == LDI_ST_UNINIT) {
-            if (now - g_ldi.last_cert_tick >= 3000) {
-                ldi_send_cert_req(ch);
-                g_ldi.last_cert_tick = now;
+        taskENTER_CRITICAL();
+        if (!ldi_expire_session()) {
+            cert = g_ldi.state == LDI_ST_UNINIT;
+            channel_id_t id = cert ? CH_ID_TCP_CLIENT : (channel_id_t)g_ldi.sess_ch_id;
+            channel_t *cur = app_channel_get(id);
+            uint32_t *last = cert ? &g_ldi.last_cert_tick : &g_ldi.last_rpt_tick;
+            if (cur != nullptr && cur->state == CH_STATE_UP &&
+                now - *last >= (cert ? 3000U : 5000U)) {
+                ch = cur;
+                gen = cert ? app_channel_link_gen(id) : g_ldi.sess_gen;
+                *last = now;
             }
         }
+        taskEXIT_CRITICAL();
 
-        if (g_ldi.state == LDI_ST_AUTHED || g_ldi.state == LDI_ST_READY) {
-            if (now - g_ldi.last_rpt_tick >= 5000) {
-                ldi_send_sta_rpt(ch);
-                g_ldi.last_rpt_tick = now;
-            }
-        }
+        if (ch == nullptr)
+            continue;
+        if (cert)
+            ldi_send_cert_req(ch, gen);
+        else
+            ldi_send_sta_rpt(ch, gen);
     }
 }
 

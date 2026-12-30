@@ -338,7 +338,7 @@ sw_app_initcall(gx_proto_init);
 void gx_proto_handle_task(void *argument)
 {
     (void)argument;
-    [[gnu::section(".ccmram")]] static uint8_t msg_buf[GX_MSG_SIZE];
+    [[gnu::section(".ccmram")]] static _Alignas(frame_msg_t) uint8_t msg_buf[GX_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
 
     for (;;) {

@@ -28,14 +28,16 @@ PL_TASK_STATIC_STORAGE(yn_ol_handle, 256);
 __attribute__((used)) char g_brace_proto_guard;
 #endif
 
-/* RS485/RS232 槽体与同槽协议 weak 合并；RJ45 槽体由 IAP/LDI/CQ 提供，本模块只 acquire 不 provide */
+/* 每个逻辑通道按需提供一个静态环缓。 */
 RB_PROVIDE_WEAK(rb_provide_rs485, RB_SIZE_RS485);
 RB_PROVIDE_WEAK(rb_provide_rs232, RB_SIZE_RS232);
+RB_PROVIDE_WEAK(rb_provide_tcp_server, RB_SIZE_TCP);
+RB_PROVIDE_WEAK(rb_provide_tcp_client, RB_SIZE_TCP);
 
 static proto_mask_t s_yn_ol_mask;            /* CH_ID_RS485（RS485 槽 RB） */
 static proto_mask_t s_yn_ol_mask_rs232;      /* CH_ID_RS232（RS232 槽 RB） */
-static proto_mask_t s_yn_ol_mask_tcp_server; /* CH_ID_TCP_SERVER（RJ45 槽 RB） */
-static proto_mask_t s_yn_ol_mask_tcp_client; /* CH_ID_TCP_CLIENT（RJ45 槽 RB） */
+static proto_mask_t s_yn_ol_mask_tcp_server; /* CH_ID_TCP_SERVER（独立接收环缓） */
+static proto_mask_t s_yn_ol_mask_tcp_client; /* CH_ID_TCP_CLIENT（独立接收环缓） */
 static osMessageQueueId_t s_yn_ol_queue;
 
 /* 静态队列（四 mask 共用）：队列体 + 控制块 + 任务帧缓冲置 CCMRAM
@@ -78,19 +80,8 @@ void yn_ol_proto_init(void)
             app_proto_bind_channel(s_yn_ol_mask_rs232, CH_ID_RS232);
     }
 
-    /* 网口槽（TCP Server / TCP Client 共享 RJ45 RB）：独立 mask 各挂一次；槽体由
-     * IAP/LDI/CQ weak 提供（本模块不 provide），无提供者时静默跳过、串口不受影响。
-     * 不与 CQ 竞争：CQ 不绑 TCP，probe 掩码过滤后不会被调用（契约 ②）。 */
-    ring_buffer_t *rb_rj45 = app_proto_acquire_buf(RB_SLOT_RJ45, RB_SIZE_RJ45);
-    if (rb_rj45 != nullptr) {
-        s_yn_ol_mask_tcp_server = app_proto_register(yn_ol_probe_frame, rb_rj45);
-        if (s_yn_ol_mask_tcp_server != 0)
-            app_proto_bind_channel(s_yn_ol_mask_tcp_server, CH_ID_TCP_SERVER);
-
-        s_yn_ol_mask_tcp_client = app_proto_register(yn_ol_probe_frame, rb_rj45);
-        if (s_yn_ol_mask_tcp_client != 0)
-            app_proto_bind_channel(s_yn_ol_mask_tcp_client, CH_ID_TCP_CLIENT);
-    }
+    s_yn_ol_mask_tcp_server = app_proto_register_channel(yn_ol_probe_frame, CH_ID_TCP_SERVER);
+    s_yn_ol_mask_tcp_client = app_proto_register_channel(yn_ol_probe_frame, CH_ID_TCP_CLIENT);
 
     s_yn_ol_queue = osMessageQueueNew(YN_OL_QUEUE_DEPTH, YN_OL_MSG_SIZE, &s_yn_ol_queue_attr);
     app_proto_set_frame_queue(s_yn_ol_mask, s_yn_ol_queue);
@@ -166,11 +157,13 @@ static proto_probe_sta_t yn_ol_probe_frame(const channel_t *ch, const ring_buffe
 void yn_ol_proto_handle_task(void *argument)
 {
     (void)argument;
-    [[gnu::section(".ccmram")]] static uint8_t msg_buf[YN_OL_MSG_SIZE];
+    [[gnu::section(".ccmram")]] static _Alignas(frame_msg_t) uint8_t msg_buf[YN_OL_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
 
     for (;;) {
         if (osOK != osMessageQueueGet(s_yn_ol_queue, msg, NULL, osWaitForever))
+            continue;
+        if (!app_frame_current(msg))
             continue;
 
         const yn_ol_parsed_cmd_t cmd = yn_ol_parse_frame(msg->data, (uint16_t)msg->data_len);
@@ -178,7 +171,7 @@ void yn_ol_proto_handle_task(void *argument)
 
         int exec_ret = (int)YN_OL_EXEC_NOT_RUN;
         if (cmd.sta == YN_OL_PARSE_OK)
-            exec_ret = yn_ol_execute_cmd(msg->ch, &cmd);
+            exec_ret = yn_ol_execute_cmd(msg, &cmd);
 
         (void)exec_ret;
     }

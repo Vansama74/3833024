@@ -152,6 +152,9 @@
  * 届时优先看本行：常驻数不得逼近池容量，否则广播回退静默丢包复发。 */
 #define MEMP_NUM_NETCONN 8
 #define MEMP_NUM_UDP_PCB 8
+/* 一个 UDP 口按邮箱 6 项、接收任务 1 项和发送 1 项计。当前产品最多
+ * 两个 UDP 口，或一个 UDP 口加两个阻塞接收的 TCP 端。新增混编需复算。 */
+#define MEMP_NUM_NETBUF (2 * (DEFAULT_UDP_RECVMBOX_SIZE + 2))
 /* USER CODE END 1 */
 
 #ifdef __cplusplus

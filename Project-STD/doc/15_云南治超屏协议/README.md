@@ -1,5 +1,8 @@
 # 15 云南治超屏协议（YN_1.3.0，`{` 帧族）
 
+> **网络通道口径（2026-12-30）**：本文旧段落中“RJ45 槽只 acquire 不 provide”是历史口径。当前 TCP Server 与 TCP Client 是两个独立逻辑通道，各自由本模块提供 `RB_PROVIDE_WEAK`，详见 `doc/08_协议模块接入规则/03_网络协议接入_UDP与TCP.md`。
+
+
 > 〔2026-10-13〕本仓库 Makefile 已移除，构建仅 EIDE；本文中以 make 为入口的命令一律作废（历史记录），口径迁移见 doc/构建开关总表.md §7。
 
 > ⚠ **2026-10-13 用户裁决：`.analysis/` 目录已从仓库移除且禁止再建。** 本文中所有 `.analysis/**` 引用
@@ -110,7 +113,7 @@
 
 | # | 项 | 文档 | 本实现（采纳） |
 |---|---|---|---|
-| 1 | '6'/'7'/'9' 命令 | 有定义（固定格式 / 礼貌用语语音 / 音量） | **不实现**（文档开头明示治超屏不开发语音与固定格式）；probe 层快拒，交同槽其它协议或逐字节重同步 |
+| 1 | '6'/'7'/'9' 命令 | 有定义（固定格式 / 礼貌用语语音 / 音量） | **不实现**。探测器返回 FAKE，分发器继续尝试同通道的其他协议。全部拒绝时寻找下一候选帧头，单次最多跳过 64 字节。 |
 | 2 | '3' 单行文本上限 | 一行 12 ASCII / 6 汉字（192px ÷ 16px 口径） | **不设解析上限**（1B 长度字段天然 ≤253）；超宽由渲染层按屏宽截断——同族协议一致处理 |
 | 3 | '3' 行号范围 | `'1'`~`'5'` | 解析全接受（0~4）；行 5 在屏高不足时「执行但不落屏」（与云南常规行 5 口径一致） |
 | 4 | '8' 亮度档位 | `'0'`~`'5'`（5 最亮；0 自动） | 接受超集：`0x00`/`'0'` = 自动；`'1'`~`'8'` = 手动档（与云南常规/硬件 8 档一致），见 §8 Q3 |
@@ -198,25 +201,14 @@
 | 青海/山东/贵州常规 | `'1'`~`'5'`、`'8'`、`'A'`（各协议命令集为 `'1'`~`'9'`/`'A'`/`'B'`） | 同 `{` 族纪律；先注册者认领 |
 | **本协议独有** | `0x46`、`0x47`、`0x48`、`0x49`、`0x50`、`0x51`（云南常规只认 `'1'`~`'9'`/`'A'`/`'B'`/`0x01`/`0x02`；MTC 上限 `0x45`） | 全协议构建下由本 probe 独占认领（离线证据：`yn_ol_frame_sim.py` §7，172 用例全通过） |
 
-- **EIDE Debug 处置**：`.eide/eide.yml` 已把本模块 **3 个源文件**加入 `virtualFolder` + `incList`
-  （`app_yn_ol_proto_default.c` 条目已随 Q7 删除）〔**2026-10-13 现状**：Base/Debug 基线排除全部 13 个协议目录，
-  本模块与四川 MTC 均在排除表内；启用本模块 = 取消排除本目录 + **确保其它 `{` 族目录（MTC / 云南常规等）仍排除**，
-  然后 `EIDE: Reload Project`（`doc/构建开关总表.md` §7.2）〕。
-  理由：`{` 帧族编译集在任一时刻**只能有一个**——多编即链接期撞 `g_brace_proto_guard`〔历史 2026-08-24 当时
-  Debug 编译集含**四川 MTC**，故本模块曾保持排除项并「同时保留 excludeList 排除项」（默认不编入）〕。
-  **切换方法**：从 `excludeList` 移除
-  `<virtual_root>/Application/protocol/ProtocolParser_YunNan_Overload`，**并同时排除 MTC**
-  （或其它 `{` 族目录，含**云南常规**——Q8 已实测两者的守卫互斥），然后 **`EIDE: Reload Project`**。
+- **EIDE 选编**。唯一的 `Debug` 目标已收录云南治超的 3 个源文件和头文件路径，默认编入云南信息。先排除 `ProtocolParser_YunNan_Infor`，再取消排除 `ProtocolParser_YunNan_Overload`。云南常规、四川 MTC 等其他 `{` 帧族目录保持排除。
+- **核对互斥**。云南治超与云南常规同编已验证会触发 `g_brace_proto_guard` 重复定义。保留守卫，按 `doc/构建开关总表.md` §7.2 选编。
 
 ---
 
 ## 5. 构建口径
 
-- **Makefile**：`INC_DIRS` 增 `Application/Inc/ProtocolParser_YunNan_Overload`（紧随 `ProtocolParser_YunNan`）；
-  `SRC_APPLICATION` 增 **3 个源文件**（紧随云南常规之后；`app_yn_ol_proto_default.c` 已删，未收录）；
-  **`PROTO=ALL` 与 `PROTO=CQ` 两口径均编入**（`PROTO=CQ` 只剔除 LDI 目录，与本模块无关；
-  `STD_ALL_PROTO` 在 CQ 口径亦定义 → 守卫豁免，多 `{` 族共存由 probe 注册序约束）。
-- **EIDE**：见 §4 末条（3 文件收录 + 保留排除 + 需 Reload；切换需与 MTC/云南常规等 `{` 族二选一）。
+- 当前构建按 §4 末尾的说明切换，重建后核对 `Project_STD.objlist`。历史上 `PROTO=ALL` 和 `PROTO=CQ` 均曾通过 `STD_ALL_PROTO` 关闭守卫，不能据此判断当前配置。
 - ⚠ 外部改 `eide.yml` 后必须在 EIDE 执行 **`EIDE: Reload Project`**，期间不做任何触发保存的 GUI 操作。
 
 ---
@@ -445,7 +437,11 @@ FreeRTOS 堆水位尚未标定（待办，与 GZ_OL 同；历史归档见 `doc/0
 
 ---
 
-## 11. 逐帧诊断（`[yn_ol]` + `[tcp_*]` + `[disp]`）判读表 + 两轮联调修复（2026-09-17 晚）
+## 11. 逐帧诊断与两轮联调修复（2026-09-17 晚，历史记录）
+
+> §11.1～§11.5 仅用于解读当时的诊断固件和日志。相关打印、通知队列满时的 20 ms 重试和 `notify_drop` 计数已移除。当前分发器用深度为 1 的队列合并唤醒通知，空闲时默认每 100 ms 扫描一次。串口的 20 ms 预算用于等待环形缓冲区腾出空间。
+>
+> 现行选编见 §4。排查时按实际网络参数核对抓包和调试器观测结果。新增业务 RTT 打印须先征得用户明确同意，说明回退方式并在验证后移除。
 
 > 背景（两轮现场症状）：
 > **第一轮**：① 首次发「全屏点亮」无反应、重连后执行一次、此后不再受控需重启；② 「单行显示」没反应。
@@ -455,7 +451,7 @@ FreeRTOS 堆水位尚未标定（待办，与 GZ_OL 同；历史归档见 `doc/0
 > 三层前缀）、**现场步骤**（§11.3）与**三段判据**（§11.4）。诊断门控 `APP_DIAG_BANNER` /
 > `YN_OL_RTT_DIAG` / `TCP_SRV_RTT_DIAG` / `TCP_CLI_RTT_DIAG` 默认全开（RTT 通道 0）。
 
-### 11.1 本次修复（三处）
+### 11.1 第一轮修复（三处）
 
 | # | 根因 | 位置 | 修法 |
 |---|---|---|---|
@@ -509,7 +505,7 @@ FreeRTOS 堆水位尚未标定（待办，与 GZ_OL 同；历史归档见 `doc/0
 | `[diag] dispatch qfull=0 resync=0 notify_drop=0 (boot baseline; watch [disp] warnings)` | 开机基线（正常 0/0/0）；运行期增量看上面几条 `[disp]` 告警行 |
 | `[diag] tip TCP diagnostics: [tcp_srv]/[tcp_cli] accept/recv/close; probe decisions [disp] probe ...` | 横幅末的提示行（本轮新增；仅提示相关诊断前缀，无判读含义） |
 
-### 11.3 现场步骤（**本轮口径**，重烧后；含「两次连接」复现）
+### 11.3 两次连接问题的历史复现记录
 
 > 目标：把现场两条症状（① TCP 连上后首条命令 RTT 无输出、**再点一次「连接设备」才解析**；
 > ② 「修改 IP」0x47 **完全无输出**）一次性定位到「通道层 / 探测层 / 通知层 / 协议层」四层中的哪一层。
@@ -522,15 +518,7 @@ FreeRTOS 堆水位尚未标定（待办，与 GZ_OL 同；历史归档见 `doc/0
    `JLinkRTTLogger -Device STM32F407ZG -If SWD -Speed 4000 -RTTChannel 0 <file>`（推荐，证据可回传）。
 3. **复位**，等 `[diag]` 横幅：确认 `fw=` / `built=` / `tree=`（＝这份镜像）、`display screen=WxH`、
    `dispatch qfull=0 resync=0 notify_drop=0`；并记下 `[diag] chan tcp_srv=.. port=..`（＝上位机该连的端口）。
-   **注意 IP 口径**〔**2026-09-18 当时口径**；**2026-10-13 target 重组后 Base/Debug 基线既不定义 `PROTO_CHONGQING` 也不编协议模块**，烧完擦 Sector1 后按 dev 口径默认 IP 启动（192.168.114.200）；要复现下述 CQ 默认口径 = 点选加回重庆模块 + `defineList` 加 `PROTO_CHONGQING`〕：当时 EIDE Debug 的 `defineList` 含 `PROTO_CHONGQING` ⇒ 烧完擦掉 Sector1 后板子会以 CQ 口径
-   默认 IP 启动（**192.168.1.5** / 端口 9528），横幅 `[diag] netcfg VALID ip=… port=…` 会直接给出实际值；
-   上位机必须连这个 `ip:port`（用旧的 192.168.114.200 会连不上——那种情况下连 `accept` 都不会有）。
-   另：〔2026-09-18 当时〕EIDE Debug 的 excludeList **已排除 LDI / 全部 `{` 族它省协议、只编 IAP + 云南治超（YN_OL）**
-   〔**2026-10-13 现状**：Base/Debug 基线 = 只编核心 + IAP + 标准厂测 + RTT + 显示基类，
-   **YN_OL 也在排除表内**——要用本模块在 GUI 取消排除 `ProtocolParser_YunNan_Overload`，
-   并确保其它 `{` 族仍排除，见 `doc/构建开关总表.md` §7.2〕，
-   〔当时〕故该镜像里 `[yn_ol]` 行必然存在（若 `[yn_ol]` 相关输出缺失，先查 yml 是否被改动、是否需 Reload）。
-   （〔2026-09-29 起 RTT/`[diag]`/`[yn_ol]` 打印已整体删除，上两句的判读手段不再可用。〕）
+   当时固件定义 `PROTO_CHONGQING`，擦除配置后的默认地址为 `192.168.1.5:9528`。该轮只编入 IAP 和云南治超，曾使用 `[yn_ol]` 日志确认命令到达。当前 `Debug` 默认选云南信息，不定义 `PROTO_CHONGQING`，不能沿用旧镜像的地址或日志判据。
 4. **点一次「连接设备」** → 应出现 `[tcp_srv] accept <ip>:<port>`（客户端连上来时还会看到
    `[tcp_cli] connecting/connect FAIL`，属正常，与本次症状无关）。
 5. **发「全屏点亮」**（`7B 01 01 01 7D`）→ 期望 `[tcp_srv] recv …` + `[yn_ol] rx … cmd=0x01` + `exec cmd=0x01 ret=0`。
@@ -558,7 +546,7 @@ FreeRTOS 堆水位尚未标定（待办，与 GZ_OL 同；历史归档见 `doc/0
 | ④ | 有 `[yn_ol] rx` 但**无** `exec` 行 | **解析拒绝**：紧跟的 `[yn_ol] drop sta=…` 给出原因（`ERR_FRAME` / `ERR_CMD` / `ERR_PARAM` 及原始字节） |
 | ⑤ | 0x47 专项 | 看到 `[yn_ol] rx … cmd=0x47` 或 `[yn_ol] 0x47 …` 行 = 帧到达并已写 Sector1，**随后重启属预期**；完全没有 = 用 ①②③ 判链路；若只有 `rx` 无后续 = 看 `[yn_ol] drop`（`0x47` 要求 `declared ≥ 14`，少一个字节即 `ERR_PARAM`） |
 
-### 11.5 本轮（联调第二轮）改动与增量
+### 11.5 第二轮改动与增量
 
 现场上一轮修复（§11.1 的 A/B/C）已烧入但仍见两条症状 ⇒ 本轮不猜根因，改为**把三处观测盲区补齐**
 （A：通道层无日志；B：probe 决策无日志；C：通知丢失静默），并在调度层**修一处真实缺陷**。

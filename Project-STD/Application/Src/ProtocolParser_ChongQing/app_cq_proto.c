@@ -35,16 +35,16 @@
 
 /* ---- 任务静态存储（栈 + TCB 落 CCMRAM，见 pl_task_static.h）----
  * cq_handle_task / cq_timer_task：启动期各创建一次、永不退出。
- * 两者共从 ucHeap 移出 2×1144B，CCM 占 2×1124B。 */
-PL_TASK_STATIC_STORAGE(cq_handle, 256);
+ * 3×4 连续大帧实测处理栈仅余 132 B，增加 64 字。 */
+PL_TASK_STATIC_STORAGE(cq_handle, 320);
 PL_TASK_STATIC_STORAGE(cq_timer, 256);
 #include "initcall.h"
 #include "app_default_display.h"
 #include "app_factory_test.h"
 #include "dev_io_ctrl.h"
 
-/* RJ45 物理通道 RB：与 IAP / LDI / MQTT 等同槽 weak 合并 */
-RB_PROVIDE_WEAK_OWNER(rb_provide_rj45, RB_SIZE_RJ45);
+RB_PROVIDE_WEAK(rb_provide_udp, RB_SIZE_RJ45);
+RB_PROVIDE_WEAK(rb_provide_udp_cq, RB_SIZE_RJ45);
 
 /* ---- 12B 二进制帧常量（CRC16-XMODEM 大端，值按协议文档 2.0.1 固定）---- */
 const uint8_t cq_bin_reboot_req[12] = {0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x07, 0x31, 0x5B, 0xC9};
@@ -62,10 +62,8 @@ static proto_mask_t s_cq_mask_udp;    /* CH_ID_UDP   搜索口 10011 */
 static osMessageQueueId_t s_cq_queue;
 
 /* ---- 静态队列：payload 1044 ≤ RB_SIZE_RJ45(1536) ----
- * 队列体与任务帧缓冲置于 CCMRAM（CPU 独占访问、无 DMA，osMessageQueue 静态内存
- * 仅经 CPU memcpy 读写，安全）：SRAM 全协议构建仅余 ~1.9KB，CQ 队列 3236B 无法
- * 入 SRAM（doc/06-04 记账注明该例外）。 */
-/* 契约：payload 上限须 ≤ RJ45 RB 容量（越限被 RB 截断，静默收错帧），
+ * 队列体和任务帧缓冲均在普通 SRAM，按 4 字节对齐。任务栈和 TCB 仍在 CCMRAM。 */
+/* 契约：完整帧须小于 UDP 环缓容量（预留一字节，空间不足整报丢弃），
  * 详见 doc/08_协议模块接入规则/01_通用规则与模块骨架.md §4。 */
 static StaticQueue_t s_cq_queue_cb;
 static uint8_t s_cq_queue_buf[CQ_QUEUE_DEPTH * CQ_MSG_SIZE] __attribute__((aligned(4)));
@@ -101,20 +99,11 @@ void cq_proto_init(void)
     /* cJSON 钩子：parse 只发生在处理任务内，此处先行换绑 */
     cJSON_InitHooks(&s_cq_json_hooks);
 
-    /* 第 2 步：取 RJ45 RB（weak 提供者缺位即放弃注册） */
-    ring_buffer_t *rb = app_proto_acquire_buf(RB_SLOT_RJ45, RB_SIZE_RJ45);
-    if (rb == nullptr)
+    /* 第 2、3 步：业务口与发现口分别注册、独立收帧。 */
+    s_cq_mask_udp_cq = app_proto_register_channel(cq_probe_frame, CH_ID_UDP_CQ);
+    if (!s_cq_mask_udp_cq)
         return;
-
-    /* 第 3 步：两逻辑通道各注册一次拿独立 mask */
-    s_cq_mask_udp_cq = app_proto_register(cq_probe_frame, rb);
-    if (s_cq_mask_udp_cq == 0)
-        return;
-    app_proto_bind_channel(s_cq_mask_udp_cq, CH_ID_UDP_CQ);
-
-    s_cq_mask_udp = app_proto_register(cq_probe_frame, rb);
-    if (s_cq_mask_udp != 0)
-        app_proto_bind_channel(s_cq_mask_udp, CH_ID_UDP);
+    s_cq_mask_udp = app_proto_register_channel(cq_probe_frame, CH_ID_UDP);
 
     /* 第 4 步：静态队列（两 mask 共用同一队列） */
     s_cq_queue = osMessageQueueNew(CQ_QUEUE_DEPTH, CQ_MSG_SIZE, &s_cq_queue_attr);
@@ -126,7 +115,7 @@ void cq_proto_init(void)
     static const osThreadAttr_t s_cq_handle_attr = {
         .name       = "cq_handle_task",
         .priority   = osPriorityNormal,
-        PL_TASK_STATIC_ATTR(cq_handle, 256),
+        PL_TASK_STATIC_ATTR(cq_handle, 320),
     };
     static const osThreadAttr_t s_cq_timer_attr = {
         .name       = "cq_timer_task",
@@ -235,12 +224,14 @@ static proto_probe_sta_t cq_probe_frame(const channel_t *ch, const ring_buffer_t
 void cq_proto_handle_task(void *argument)
 {
     (void)argument;
-    /* 帧接收缓冲置 CCMRAM（CPU 独占访问，无 DMA） */
-    static uint8_t msg_buf[CQ_MSG_SIZE] __attribute__((aligned(4)));
+    /* 普通 SRAM 中的帧接收缓冲按 4 字节对齐，供 frame_msg_t 访问 */
+    static _Alignas(frame_msg_t) uint8_t msg_buf[CQ_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
 
     for (;;) {
         if (osOK != osMessageQueueGet(s_cq_queue, msg, NULL, osWaitForever))
+            continue;
+        if (!app_frame_current(msg))
             continue;
 
         cq_parsed_cmd_t cmd = cq_parse_frame(msg->data, msg->data_len);

@@ -17,5 +17,6 @@ typedef void *pl_crc_handle_t;
 void            pl_crc_init(void);
 pl_crc_handle_t pl_crc_get_handle(void);
 
-/** @brief 硬件 CRC32 计算 */
+/** @brief 硬件 CRC32 计算，末尾不足一字时补零。
+ *  @note 仅限启动期或任务上下文，ISR 不得使用共享 CRC 外设。 */
 uint32_t pl_crc32_calc(pl_crc_handle_t h, const uint8_t *data, size_t len);

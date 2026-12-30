@@ -3,7 +3,7 @@
  * @brief   IAP 固件升级协议处理
  *
  * 帧格式: 0x5A5A5A5A (4B) | seq (4B) | cmd (4B) | len (4B) | data | CRC32 (4B)
- * 仅承载于 UDP（RJ45 共享 RB）；IAP 不再使用 RS485。
+ * 仅承载于 UDP 10011；IAP 不再使用 RS485。
  */
 
 #include "app_iap.h"
@@ -19,8 +19,8 @@
  * CCM 占 1124B（栈 1024 + TCB 100）。任务栈仅被 CPU 访问，不经 DMA。 */
 PL_TASK_STATIC_STORAGE(iap_handle, 256);
 
-/* RJ45 物理通道 RB：与 LDI/MQTT 等同槽 weak 合并 */
-RB_PROVIDE_WEAK_OWNER(rb_provide_rj45, RB_SIZE_RJ45);
+/* 与同端口的协议共用 UDP 槽。 */
+RB_PROVIDE_WEAK(rb_provide_udp, RB_SIZE_RJ45);
 
 /* ---- proto_iap_queue 静态分配 ---- */
 #define IAP_PAYLOAD_MAX (1044U) /* FRAME_MAX_LEN * 4 */
@@ -37,20 +37,14 @@ static const osMessageQueueAttr_t s_iap_queue_attr = {
     .mq_size = sizeof(s_iap_queue_buf),
 };
 
-/* ---- 协议模块自注册（仅 UDP → RJ45 槽，与 LDI 链式共享） ---- */
+/* ---- 协议模块自注册（仅 UDP 10011，与 LDI 链式共享） ---- */
 static proto_mask_t s_iap_mask_udp;
 
 [[maybe_unused]] static void iap_module_init(void)
 {
-    ring_buffer_t *rb = app_proto_acquire_buf(RB_SLOT_RJ45, RB_SIZE_RJ45);
-    if (rb == nullptr)
+    s_iap_mask_udp = app_proto_register_channel(iap_probe_frame, CH_ID_UDP);
+    if (!s_iap_mask_udp)
         return;
-
-    s_iap_mask_udp = app_proto_register(iap_probe_frame, rb);
-    if (s_iap_mask_udp == 0)
-        return;
-
-    app_proto_bind_channel(s_iap_mask_udp, CH_ID_UDP);
 
     g_iap_task_handle = osThreadNew(iap_handle_task, nullptr, &iap_task_attr);
 }
@@ -74,7 +68,7 @@ const osThreadAttr_t iap_task_attr = {
 void iap_handle_task(void *argument)
 {
     (void)argument;
-    static uint8_t _msg_buf[IAP_MSG_SIZE];
+    static _Alignas(frame_msg_t) uint8_t _msg_buf[IAP_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)_msg_buf;
     g_iap_msg_queue = osMessageQueueNew(IAP_QUEUE_DEPTH, IAP_MSG_SIZE, &s_iap_queue_attr);
     if (s_iap_mask_udp != 0)
@@ -82,6 +76,8 @@ void iap_handle_task(void *argument)
 
     for (;;) {
         if (osOK != osMessageQueueGet(g_iap_msg_queue, msg, NULL, osWaitForever))
+            continue;
+        if (!app_frame_current(msg))
             continue;
 
         iap_frame_t *frame_data = (iap_frame_t *)msg->data;

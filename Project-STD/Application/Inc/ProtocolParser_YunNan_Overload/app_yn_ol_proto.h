@@ -32,7 +32,7 @@
 #define YN_OL_QUEUE_DEPTH (3U)
 #define YN_OL_MSG_SIZE (sizeof(frame_msg_t) + YN_OL_FRAME_LEN_MAX)
 
-/* 契约：payload 上限须 ≤ 三槽 RB 容量（越限被 RB 截断，静默收错帧），
+/* 契约：payload 上限须 ≤ 每个绑定通道的可用环缓容量，
  * 详见 doc/08_协议模块接入规则/01_通用规则与模块骨架.md §4。 */
 
 /* ---- 参数布局常量 ---- */
@@ -168,11 +168,11 @@ yn_ol_parsed_cmd_t yn_ol_parse_frame(const uint8_t *raw, uint16_t raw_len);
 
 /**
  * @brief  执行解析后的命令（失败静默——协议未定义错误应答）。
- * @param  ch   帧来源通道（应答单播回源）。
+ * @param  source   原始帧及接收时的通道代次。
  * @param  cmd  解析结果（sta != OK 时直接返回 YN_OL_EXEC_NOT_RUN）。
  * @return yn_ol_exec_ret_t（0 = 已执行；<0 = 未执行/未生效原因，供调试器观察）。
  */
-int yn_ol_execute_cmd(channel_t *ch, const yn_ol_parsed_cmd_t *cmd);
+int yn_ol_execute_cmd(const frame_msg_t *source, const yn_ol_parsed_cmd_t *cmd);
 
 /**
  * @brief  当前生效的屏体字号（0x49 设置 / 上电从 W25Qxx 装载）。

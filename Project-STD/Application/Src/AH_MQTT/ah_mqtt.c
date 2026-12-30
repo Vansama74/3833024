@@ -7,8 +7,7 @@
 #include "initcall.h"
 #include "app_dispatch.h"
 
-/* RJ45 物理通道 RB：与 IAP/LDI 等同槽 weak 合并（启用 MQTT 时才占体） */
-RB_PROVIDE_WEAK_OWNER(rb_provide_rj45, RB_SIZE_RJ45);
+RB_PROVIDE_WEAK(rb_provide_mqtt, RB_SIZE_RJ45);
 
 static proto_mask_t s_ah_mqtt_mask;
 
@@ -71,7 +70,7 @@ void ah_mqtt_handle_task(void *argument)
 #define AH_MQTT_PAYLOAD_MAX (533U) /* MQTT_FRAME_MAX_LEN */
 #define AH_MQTT_MSG_SIZE    (sizeof(frame_msg_t) + AH_MQTT_PAYLOAD_MAX)
 #define AH_MQTT_QUEUE_DEPTH (3U)
-    static uint8_t _msg_buf[AH_MQTT_MSG_SIZE];
+    static _Alignas(frame_msg_t) uint8_t _msg_buf[AH_MQTT_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)_msg_buf;
     static StaticQueue_t s_ah_mqtt_queue_cb;
     static uint8_t s_ah_mqtt_queue_buf[AH_MQTT_QUEUE_DEPTH * AH_MQTT_MSG_SIZE];
@@ -95,6 +94,8 @@ void ah_mqtt_handle_task(void *argument)
         if (osOK != osMessageQueueGet(g_proto_ah_matt_queue, msg, NULL, osWaitForever)) {
             continue;
         }
+        if (!app_frame_current(msg))
+            continue;
 
         uint16_t cmd = handle_topic(container_of(msg->ch, mqtt_channel_t, me)->topic);
 
@@ -196,16 +197,9 @@ void SignUpTask(void *argument)
 /* ---- 自注册到 app_dispatch ---- */
 [[maybe_unused]] static void ah_mqtt_module_init(void)
 {
-    /* MQTT 走 RJ45 共享槽；probe 须首字节快拒后方可与 IAP/LDI 同链 */
-    ring_buffer_t *rb = app_proto_acquire_buf(RB_SLOT_RJ45, RB_SIZE_RJ45);
-    if (rb == nullptr)
+    s_ah_mqtt_mask = app_proto_register_channel(ah_mqtt_probe_frame, CH_ID_MQTT);
+    if (!s_ah_mqtt_mask)
         return;
-
-    s_ah_mqtt_mask = app_proto_register(ah_mqtt_probe_frame, rb);
-    if (s_ah_mqtt_mask == 0)
-        return;
-
-    app_proto_bind_channel(s_ah_mqtt_mask, CH_ID_MQTT);
 
     g_ah_mqtt_task_handle = osThreadNew(ah_mqtt_handle_task, NULL, &ProtocolTask_attributes);
 }

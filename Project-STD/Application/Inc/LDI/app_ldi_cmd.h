@@ -283,8 +283,8 @@ typedef struct [[gnu::packed]] {
 } ldi_sta_rpt_t;
 
 /* ---- 主动发送 API ---- */
-void ldi_send_cert_req(channel_t *ch);
-void ldi_send_sta_rpt(channel_t *ch);
+void ldi_send_cert_req(channel_t *ch, uint32_t gen);
+void ldi_send_sta_rpt(channel_t *ch, uint32_t gen);
 
 /**
  * @brief 状态门禁拒绝时的错误应答（1AH → A1H、1BH → B1H，device_num 均为 0）

@@ -722,6 +722,10 @@ static void eth_dma_recover(void)
     /* 核心锁在外、ETH_CTRL 在内（全局锁序，见函数头） */
     LOCK_TCPIP_CORE();
     ETH_CTRL_LOCK();
+    /* 保留 HAL 配置的收发存储转发模式（TX 硬件校验和依赖 TSF）。
+     * 收发启动位交给 Start_IT，不能重放一次性的 FIFO 刷新请求。 */
+    const uint32_t dmaomr = heth.Instance->DMAOMR &
+                            ~(ETH_DMAOMR_ST | ETH_DMAOMR_SR | ETH_DMAOMR_FTF);
     if (heth.gState == HAL_ETH_STATE_ERROR) {
         heth.gState = HAL_ETH_STATE_STARTED;
     }
@@ -739,7 +743,18 @@ static void eth_dma_recover(void)
         }
     }
     heth.Instance->DMABMR = s_eth_dmabmr;
+    WRITE_REG(heth.Instance->DMAOMR, dmaomr);
     heth.Instance->MACCR  = s_eth_maccr;
+    /* 软件复位也清除站址。按 HAL 初始化的字节序恢复地址 0，否则只收得到广播，
+     * RX 中断仍在推进，发往本机的单播却到不了协议栈。 */
+    const uint8_t *mac = heth.Init.MACAddr;
+    WRITE_REG(heth.Instance->MACA0HR, ((uint32_t)mac[5] << 8U) | mac[4]);
+    WRITE_REG(heth.Instance->MACA0LR, ((uint32_t)mac[3] << 24U) | ((uint32_t)mac[2] << 16U) |
+                                      ((uint32_t)mac[1] << 8U) | mac[0]);
+    /* Start_IT 只使能 DMA 中断，软件复位清掉的 MAC/MMC 屏蔽位按 HAL_ETH_Init 恢复。 */
+    SET_BIT(heth.Instance->MACIMR, ETH_MACIMR_TSTIM | ETH_MACIMR_PMTIM);
+    SET_BIT(heth.Instance->MMCRIMR, ETH_MMCRIMR_RGUFM | ETH_MMCRIMR_RFAEM | ETH_MMCRIMR_RFCEM);
+    SET_BIT(heth.Instance->MMCTIMR, ETH_MMCTIMR_TGFM | ETH_MMCTIMR_TGFMSCM | ETH_MMCTIMR_TGFSCM);
     /* 描述符链基址恢复：SR 软件复位会清零 DMARDLAR/DMATDLAR，而
      * HAL_ETH_Start_IT 不重写它们（只有 HAL_ETH_Init 写）——不补写则
      * DMA 从地址 0 取描述符，必然总线错误，重建永远无效。 */
@@ -813,6 +828,8 @@ static void eth_dma_recover(void)
     heth.RxDescList.RxBuildDescCnt = 0U;
     heth.RxDescList.ItMode         = 0U;
     if (heth.gState == HAL_ETH_STATE_READY) {
+        /* 两次写入之间已完成描述符重建，留足 HAL 要求的收发时钟周期。 */
+        WRITE_REG(heth.Instance->DMAOMR, dmaomr);
         (void)HAL_ETH_Start_IT(&heth);
         /* 清粘滞状态位（写 1 清零），避免看门狗对同一故障反复触发 */
         heth.Instance->DMASR = (ETH_DMASR_RPSS | ETH_DMASR_RBUS | ETH_DMASR_TBUS

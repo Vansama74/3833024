@@ -36,9 +36,9 @@
         (_cq_item && cJSON_IsObject(_cq_item)) ? _cq_item : NULL;                     \
     })
 
-/* ---- 内部静态缓冲（单消费者任务，非重入；置 CCMRAM 省 SRAM，CPU 独占无 DMA）---- */
-static char s_cq_json_buf[CQ_PAYLOAD_MAX + 1U] __attribute__((section(".ccmram"))); /* NUL 结尾 JSON 拷贝 */
-static char s_cq_text_buf[CQ_PAYLOAD_MAX] __attribute__((section(".ccmram")));      /* 命令文本字段拷贝区 */
+/* 单消费者复用普通 SRAM，文本指针仅在下次解析前有效。
+ * cJSON 建树时独立分配字符串，成功后可用文本覆盖 JSON 副本，额外 1 字节仅供 JSON 补 NUL。 */
+static char s_cq_workspace[CQ_PAYLOAD_MAX + 1U];
 
 /* ---- 命令名 → 枚举 ---- */
 static const struct {
@@ -141,9 +141,9 @@ static uint8_t _cq_color_from_str(const char *s)
  */
 static char *_cq_text_dup(const char *src, size_t *used, size_t len)
 {
-    if (src == NULL || *used + len > sizeof(s_cq_text_buf))
+    if (src == NULL || *used > CQ_PAYLOAD_MAX || len > CQ_PAYLOAD_MAX - *used)
         return NULL;
-    char *dst = &s_cq_text_buf[*used];
+    char *dst = &s_cq_workspace[*used];
     memcpy(dst, src, len);
     *used += len;
     return dst;
@@ -212,10 +212,10 @@ cq_parsed_cmd_t cq_parse_frame(const uint8_t *raw, uint16_t raw_len)
     if (raw[0] != '{' || raw_len > CQ_PAYLOAD_MAX)
         return cmd;
 
-    memcpy(s_cq_json_buf, raw, raw_len);
-    s_cq_json_buf[raw_len] = '\0';
+    memcpy(s_cq_workspace, raw, raw_len);
+    s_cq_workspace[raw_len] = '\0';
 
-    cJSON *root = cJSON_Parse(s_cq_json_buf);
+    cJSON *root = cJSON_Parse(s_cq_workspace);
     if (root == NULL)
         return cmd;
 

@@ -9,8 +9,7 @@
 ## 1. 目的
 
 本栏目回答「**我要给这台费显接一个新协议，从哪开始、每一步改什么、怎么验证**」。
-所有内容均以本仓库现有代码为事实依据（范例：青海 / 四川 ETC / 四川 MTC / 四川治超 / 山东 / 贵州 / RLS / IAP / LDI），
-不是通用嵌入式理论。文档中的宏名、API 签名、行号均为写实引用。
+文档以仓库中的协议实现为例。按函数和宏定位代码入口，具体地址以当前配方的 ELF 为准。
 
 ## 2. 适用读者
 
@@ -24,20 +23,20 @@
 |---|---|
 | `01_通用规则与模块骨架.md` | 目录/命名/文件拆分、注册五步、probe PURE 契约、帧队列、执行层、内存纪律、文档义务 |
 | `02_串口协议接入.md` | RS485/RS232 通道与 RB、波特率（DIP1）、接收路径、同槽共存判别、三种变长定界模式、调试定位 |
-| `03_网络协议接入_UDP与TCP.md` | RJ45 共享 RB、UDP 范例（IAP/LDI 搜索）、TCP 范例（LDI 双通道）、LwIP 约束、串口/网络混合规则 |
+| `03_网络协议接入_UDP与TCP.md` | 按逻辑通道提供独立 RB、UDP 范例（IAP/LDI 搜索）、TCP 范例（LDI 双通道）、LwIP 约束、串口/网络混合规则 |
 | `04_接入检查清单.md` | 从建目录到实机联调的 step-by-step checklist，含测试帧样例 |
 
 ## 4. 快速规则摘要（先记住这 10 条）
 
 1. **目录即模块**：`Application/Src|Inc/ProtocolParser_XXX/`，前缀 `app_xxx_`，静态函数 `_` 前缀。
-2. **注册五步**：`RB_PROVIDE_WEAK` → `app_proto_acquire_buf` → `app_proto_register`（返回 `proto_mask_t`）→ `app_proto_bind_channel` → `app_proto_set_frame_queue`，再 `sw_app_initcall` + 建任务（栈 `256*4`）。
+2. **注册五步**：网络协议先按每个实际使用的 `CH_ID_*` 提供独立 `RB_PROVIDE_WEAK` 槽，再调用 `app_proto_register_channel` 完成取槽、注册和绑定，最后 `app_proto_set_frame_queue`，并用 `sw_app_initcall` 建任务。串口协议可按 `app_proto_acquire_buf` + `app_proto_register` + `app_proto_bind_channel` 分步注册。
 3. **probe 是纯函数**：只 `rb_peek`，无副作用；`avail==0` 必须返回 `PROTO_PROBE_FAKE`；首字节不匹配立即 FAKE（快拒）。
 4. **仅 READY/SKIP 写 `*total_len`**；长度必须有上下界、尾字节必须校验。
-5. **链式聚合**：同 RB 上 WAIT/FAKE 继续试下一协议；一轮无一消费时 `any_wait` 停等、否则跳 1 字节重同步（`app_dispatch.c:328-336`）。
-6. **帧队列静态分配**（`StaticQueue_t`），深度惯例 2~4；payload 上限必须 ≤ 对应 RB 容量，并在 payload 宏处留一行契约注释（含越限后果；业务代码不用编译期断言，见 `doc/18_注释规范.md` §2）。
-7. **一个物理口一个 RB**：RJ45 1536 / RS485 768 / RS232 768；网口逻辑通道共享 RJ45 槽。
+5. **链式聚合**。WAIT 和 FAKE 都会继续尝试下一协议。一轮无消费且出现 WAIT 时，若串口入环超时已造成缺口，丢弃本槽未读尾部。其余情况按头部指纹等待，默认超过 1000 ms 跳 1 字节。全部拒绝时寻找下一候选帧头，每次最多跳 64 字节。
+6. **帧队列静态分配**（`StaticQueue_t`），深度惯例 2~4；最大整帧必须能放进对应 RB 的可用空间（容量减 1），并在 payload 宏处留一行契约注释（含越限后果；业务代码不用编译期断言，见 `doc/18_注释规范.md` §2）。
+7. **一个逻辑通道一个 RB**：RS485、RS232 各有独立 768B 槽；TCP Server/Client、UDP 各实例和 MQTT 按通道提供独立槽，网络协议不得依赖共享 RJ45 槽。
 8. **`CH_ID_RS232_1`（USART6）语音 TX 专用，禁止任何协议 bind**。
-9. **内存纪律**：静态队列不占 ucHeap；任务栈（256×4=1KB/个）从 ucHeap 支出；新增静态内存必须同步 `doc/06-04` 占用账。
+9. **内存纪律**：静态队列不占 ucHeap；任务栈按实际调用链和目标配置核算，新增静态内存必须同步 `doc/06-04` 占用账。
 10. **文档义务**：新帧头登记 `doc/05-01 §3.3`、冲突组合登记 §6 兼容矩阵、queue 深度登记 §4.1；代码注释不得引用外部参考工程。
 
 ## 5. 与 doc/05、doc/06 的分工
@@ -55,7 +54,7 @@
 
 | 事实 | 位置 |
 |---|---|
-| 调度框架全部类型与 API | `Application/Inc/app_dispatch.h`（RB 尺寸 :37-39；通道 ID :47-55；probe 状态 :65-70；注册 API :118-124） |
-| 链式探测聚合引擎 | `Application/Src/app_dispatch.c`（`frame_dispatch_task` :226；聚合决策 :328-336；`app_channel_dispatch` :376） |
-| RB 宏与结构 | `Kernel/Inc/ring_buffer.h`（`RB_PROVIDE_WEAK` :40；`rb_init` :58） |
-| 模块模板权威 | `doc/05_协议模块多协议兼容优化/01_architecture.md §5`（:168） |
+| 调度框架类型与 API | `Application/Inc/app_dispatch.h` 中的 `channel_id_t`、`frame_msg_t`、`app_proto_register_channel` |
+| 分发与探测 | `Application/Src/app_dispatch.c` 中的 `app_channel_dispatch_packet`、`frame_dispatch_task`、`dispatch_one` 及 `_wait_budget_poll` |
+| RB 宏与结构 | `Kernel/Inc/ring_buffer.h` 中的 `RB_PROVIDE_WEAK` 和 `rb_init` |
+| 模块模板 | [多协议架构 §5](../05_协议模块多协议兼容优化/01_architecture.md) |

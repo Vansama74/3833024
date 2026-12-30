@@ -64,9 +64,12 @@ static void mqtt_channel_deinit(void)
 static void mqtt_incoming_publish_cb(void *arg, const char *topic, uint32_t tot_len)
 {
     (void)arg;
-    (void)tot_len;
-    g_mqtt.ctx.payload_offset = 0;
+    /* 初始 offset 等于容量表示丢弃整条无法放下的消息。 */
+    g_mqtt.ctx.payload_offset = sizeof(g_mqtt.ctx.rcv_buf);
+    if (!topic || strlen(topic) >= sizeof(g_mqtt.topic) || tot_len >= sizeof(g_mqtt.ctx.rcv_buf))
+        return;
     strcpy(g_mqtt.topic, topic);
+    g_mqtt.ctx.payload_offset = 0;
 }
 
 static void mqtt_sub_request_cb(void *arg, err_t result)
@@ -89,20 +92,15 @@ static void mqtt_connection_cb(mqtt_client_t *client, void *arg, mqtt_connection
 static void mqtt_incoming_data_cb(void *arg, const uint8_t *data, uint16_t len, uint8_t flags)
 {
     mqtt_ctx_t *ctx = &g_mqtt.ctx;
-
-    if (ctx->payload_offset + len < sizeof(ctx->rcv_buf)) {
-        memcpy(&ctx->rcv_buf[ctx->payload_offset], data, len);
-        ctx->payload_offset += len;
+    if (ctx->payload_offset + len >= sizeof(ctx->rcv_buf)) {
+        ctx->payload_offset = sizeof(ctx->rcv_buf);
+        return;
     }
-
+    memcpy(ctx->rcv_buf + ctx->payload_offset, data, len);
+    ctx->payload_offset += len;
     if (flags & MQTT_DATA_FLAG_LAST) {
-        if (ctx->payload_offset < sizeof(ctx->rcv_buf)) {
-            ctx->rcv_buf[ctx->payload_offset] = '\0';
-            len++;
-        }
-
-        channel_t *ch = (channel_t *)arg;
-        app_channel_dispatch(ch, ctx->rcv_buf, len);
+        ctx->rcv_buf[ctx->payload_offset] = 0;
+        (void)app_channel_dispatch((channel_t *)arg, ctx->rcv_buf, ctx->payload_offset + 1U);
     }
 }
 

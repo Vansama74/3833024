@@ -45,10 +45,10 @@
 
 | 三元组 | 含义 | 本工程动作 |
 |---|---|---|
-| `FF 00 FF` | 通行绿灯亮 | `dev_io_lane_light(true)` |
-| `00 00 00` | 通行绿灯灭（= 红灯亮） | `dev_io_lane_light(false)` |
-| `01 01 00` | 通行红灯亮 | `dev_io_lane_light(false)` |
-| `00 01 FF` | 通行红灯灭（= 绿灯亮） | `dev_io_lane_light(true)` |
+| `FF 00 FF` | 绿灯亮（通行） | `dev_lane_light_set(DEV_LANE_LIGHT_GREEN_ARROW)` |
+| `00 00 00` | 绿灯灭（禁行） | `dev_lane_light_set(DEV_LANE_LIGHT_RED_CROSS)` |
+| `01 01 00` | 红灯亮（禁行） | `dev_lane_light_set(DEV_LANE_LIGHT_RED_CROSS)` |
+| `00 01 FF` | 红灯灭（通行） | `dev_lane_light_set(DEV_LANE_LIGHT_GREEN_ARROW)` |
 | `01 02 FF` | 报警（黄闪）开 | `dev_io_flash_light(true)` |
 | `02 02 00` | 报警（黄闪）关 | `dev_io_flash_light(false)` |
 
@@ -135,7 +135,7 @@
 
 - 亮度：`0/1/2/3 → 8/6/4/2`（`DEV_DISPLAY_BRIGHTNESS_MAX = 8`），并 `osThreadSuspend`
   光敏任务（只挂起一次）。协议无「恢复自动」命令，直到重启才恢复（与旧固件一致）。
-- 灯：`dev_io_lane_light`（PD14，单红/绿通行灯）+ `dev_io_flash_light`（PD15，报警/黄闪）。
+- 灯：`dev_lane_light_set` 控制车道灯（通行按后端亮绿灯或左箭），`dev_io_flash_light` 独立控制黄闪。见[通行灯抽象与实现](../02_LDI协议与外设接口/通行灯抽象与实现.md)。
 - 语音：`dev_rs232_voice_play()`（USART6 旁路，帧 `FD 00 len 01 01 + GBK`，与旧固件同格式）。
   - 礼貌语 1~5：`您好,欢迎光临` / `您好,免费车` / `谢谢合作,祝您一路平安` / `请出示通行卡` / `再见`。
   - 收费语音：`您好,请交费 X 元`；金额按「分」格式化（`%lu.%02u`，分为 0 只念整数）；
@@ -200,41 +200,37 @@ WAIT / FAKE **不写**。
 | `56 4F` | `[5] == 0` → 8B（编号 1~5 否则 SKIP）；`[5] == 1` → 14B（金额非 ASCII 数字则 SKIP）；其它子命令 → FAKE（长度不可定） |
 | `01 01` | 7B；`[5] != [6]` 或 >2 → SKIP |
 | `02 02` | 5B |
-| `03 03` | 103B；颜色 >2 → SKIP；末字节非 `0xFF` → FAKE（可能是错位残帧，交 1 字节重同步） |
+| `03 03` | 103B；颜色 >2 → SKIP；末字节非 `0xFF` → FAKE（可能是错位残帧，由分发器重新找帧头） |
 | `04 04` | 6B |
 
 ### 3.3 同槽共存
 
-`0xAA` 在 RS485 / RS232 / RJ45 三槽对现有协议均唯一（现有首字节：`0x7B` / `0x0A` / `0x5A` /
-`0x54` / `0xFF` / `0x5A5A5A5A` / `0xFFFF`）⇒ **不需要 EIDE 目录互斥、不定义 `g_brace_proto_guard`**。
-本协议可在任意现有协议集合中同编。
+广西只绑定 `CH_ID_RS485` 和 `CH_ID_RS232`，不绑定网口。首字节 `0xAA` 与这两个串口上的其他现有协议可区分，广西不参与 `{` 帧族互斥。
+
+缅甸 2D 与广西的 RS232 帧头可以区分。若做混编验证，车道灯只选三线 `DryNode.c`，排除 `DefaultTL.c` 和 `DryContact2.c`。广西经 `dev_lane_light_set()`、缅甸经 `dev_traffic_light_set()` 操作同一组灯，共用互锁和切换死区。DryNode 上广西的通行命令点左箭头，禁行命令点红灯。两协议可相互改变灯态，帧头可区分不代表产品混编已经验证。缅甸标准配方只选缅甸业务协议。
 
 ---
 
 ## §4 内存与队列
 
-### 4.1 CCMRAM（实测 2056B）
+### 4.1 CCMRAM（12 B 帧头）
 
 | 对象 | 定义 | 字节 |
 |---|---|---|
-| 队列体 | `s_gx_queue_buf[3 × 212]` | 636 |
+| 队列体 | `s_gx_queue_buf[3 × 216]` | 648 |
 | `StaticQueue_t` | `s_gx_queue_cb` | 80 |
-| 任务帧缓冲 | `msg_buf[212]`（任务内 static） | 212 |
+| 任务帧缓冲 | `msg_buf[216]`（按 `frame_msg_t` 对齐） | 216 |
 | 任务栈 | `PL_TASK_STATIC_STORAGE(gx_handle, 256)` = 1KB | 1024 |
 | `StaticTask_t` | 同上宏 | 100 |
-| 对齐 | | 4 |
-| 合计 | | **2056** |
+| 对象合计 | `app_gx_proto.o` | **2068** |
 
-`GX_MSG_SIZE = sizeof(frame_msg_t) + 204 = 212`；队列深度 3（与新疆/云南治超同量级）。
+`GX_MSG_SIZE = sizeof(frame_msg_t) + 204 = 216`，队列深度为 3。2026-12-30 内存占用账 §8.4.10 的广西 + 1-577 样本中，该对象的 `.ccmram` 为 `0x814` B，段后另补齐 4 B，共 2072 B。补齐量随链接布局变化，换配方后以实际 map 为准。
 
-**实测增量**（EIDE 官方 builder，临时 params 输出到仓库外；同一 `Debug` 选择集 ± 本模块 4 文件，
+**历史增量（8 B 帧头）**（EIDE 官方 builder，临时 params 输出到仓库外；同一 `Debug` 选择集 ± 本模块 4 文件，
 A/B 双构建）：`.text +4824` / `.rodata +464` / `.data +8` / **`.ccmram +2056`** / `.bss +128`；
 SRAM 合计 +136B（`._user_heap_stack` 不变）。
 
-> 该轮 4 文件口径包含**现已删除**的 `app_gx_proto_default.c`（默认画面文案/渲染 ~0.2KB 量级），
-> 故现行 3 文件口径的 `.text` / `.rodata` 增量略小于上表；`.ccmram` / `.bss` 与默认画面无关、不受影响。
-> 本轮删除实测（同一 `Debug` 选择集，del 前后双构建）：`.text **−304**` / `.rodata **−80**`，
-> `.data` / `.bss` / `.ccmram` / `._user_heap_stack` 逐字节不变。
+> 该轮包含后来删除的 `app_gx_proto_default.c`。当时仅删除默认画面后，`.text` 减少 304 B、`.rodata` 减少 80 B，其余段不变。旧数据仅用于解释该次改动。
 
 ### 4.2 SRAM
 
@@ -244,11 +240,7 @@ SRAM 合计 +136B（`._user_heap_stack` 不变）。
   多协议构建下 weak 合并为 0）。
 - 只读查表（字号/字型/文案）落 `.rodata`（已计入上方 +464）。
 
-> 实测口径 = 该轮 `Debug` 选择集（207 源 + 本模块 4 源，含现已删除的 `app_gx_proto_default.c`；
-> 显示驱动 `dev_display_1_263.c`）。
-> 模块增量与显示驱动无关；广西量产换成 `dev_display_1_969.c` 后应按链接期总量复核。
-> 预估：当前非显示部分 CCM 用量 14764B + `1_969` 驱动 38208B + 本模块 2056B ≈ **55028B**
-> （余约 10.5KB），以 Rebuild 实测为准。
+> 上述 SRAM 增量来自早期 1-263 对照构建。现有[内存占用账 §8.4.10](../06_SRAM内部分数据迁移/04_current_memory_occupancy.md)记录的是广西 + 1-577。换用 1-969 后需重新核算整机 SRAM 和 CCMRAM。
 
 ---
 
@@ -256,31 +248,18 @@ SRAM 合计 +136B（`._user_heap_stack` 不变）。
 
 ### 5.1 已落盘的 EIDE 条目（`.eide/eide.yml`）
 
-1. `virtualFolder.Application.protocol` 新增文件夹 `ProtocolParser_GuangXi`，收录 3 个 `.c`：
-   `app_gx_proto.c` / `app_gx_proto_parse.c` / `app_gx_proto_cmd.c`
-   （位于 `ProtocolParser_XinJiang` 之后 = 链式探测最低优先级；原 `app_gx_proto_default.c`
-   已随「取消广西专属默认画面」删除并从本列表移除）。
-2. `targets.Debug.cppPreprocessAttrs.incList` 加 `Application/Inc/ProtocolParser_GuangXi`
-   （紧随 `ProtocolParser_XinJiang`）；`Base` 不编本模块，未加。
-3. `targets.Base.excludeList` 加 `<virtual_root>/Application/protocol/ProtocolParser_GuangXi`
-   ⇒ **基线默认不编入（重置模板）**；`targets.Debug.excludeList` **不含**本条目
-   ⇒ **Debug 现行口径已编入本模块**（2026-10-20 落盘）。
+1. `Application/protocol/ProtocolParser_GuangXi` 收录 `app_gx_proto.c`、`app_gx_proto_parse.c` 和 `app_gx_proto_cmd.c`。文件树中的位置不决定探测优先级。
+2. `targets.Debug.cppPreprocessAttrs.incList` 包含 `Application/Inc/ProtocolParser_GuangXi`。
+3. 工程只有 `Debug` 目标，默认排除 `ProtocolParser_GuangXi`。默认固件编入云南信息、1-577、DefaultTL、DefaultFL、IAP 和标准厂测。启用广西协议见 §5.2。
 
 > **改完必须执行 `EIDE: Reload Project`**：EIDE 用自己的内存模型回写 `eide.yml`，
 > 外部编辑不 Reload 会被冲掉或构建列表仍是旧的。
 
 ### 5.2 广西固件点选配方
-
-1. 取消排除 `<virtual_root>/Application/protocol/ProtocolParser_GuangXi`
-   （`Debug` 已取消，无需再操作；`Base` 保持排除）；
-2. 显示驱动**只能编一个**：取消排除 `dev_display_1_969.c`（192×96）；
-   若当前 target 已编了别的驱动（`Debug` 现状 = `dev_display_1_263.c`），须同时把那个排除；
-   其余显示驱动保持排除；
-3. 其它协议目录按需：广西量产建议保持 `ldi` / 重庆 / 缅甸 / RLS / AH 排除；
-   需要与四川三共存调试时可保留；
-4. 不定义 `PROTO_CHONGQING`、不定义 `STD_ALL_PROTO`（本协议不是 `{` 帧族）；
-5. 构建后看 `.ccmram ≤ 65536`、`.data + .bss + ._user_heap_stack ≤ 131072`，
-   告警只允许 3 条既有 HAL `-Wunused-parameter`。
+1. 在 `Debug` 取消排除 `ProtocolParser_GuangXi`，排除默认的 `ProtocolParser_YunNan_Infor`。广西单协议配方保留 IAP，其他业务协议保持排除。
+2. 保留显示基类，排除 `dev_display_1_577.c`，只选 `dev_display_1_969.c`。192×96 屏按 3×3 设置拼屏宏。
+3. 不定义 `PROTO_CHONGQING` 或 `STD_ALL_PROTO`。
+4. 执行 `EIDE: Reload Project` 和 Rebuild，核对编译清单、告警及段尺寸。要求 `.ccmram ≤ 65536`、`.data + .bss + ._user_heap_stack ≤ 131072`。
 
 详见 `doc/构建开关总表.md` §7.2 第 11 条。
 
@@ -293,7 +272,7 @@ SRAM 合计 +136B（`._user_heap_stack` 不变）。
 | `arm-none-eabi-gcc -fsyntax-only`（EIDE 同 flags：`-std=gnu23 -O3 -Wall`） | 3 个 `.c` 全部通过，**0 error / 0 warning** |
 | 宿主侧 probe 状态机测试（stub FreeRTOS + 真实 `ring_buffer.c`） | **31 条断言 0 失败**（空缓冲/半帧/伪头/超长/粘包/各命令 READY·SKIP·WAIT·FAKE） |
 | 宿主侧 parse 单元测试 | **28 条断言 0 失败**（样例帧逐字段、边界、非法字段、累加和） |
-| EIDE 链接构建 | **通过**：用 EIDE 官方 `unify_builder`（临时 params，输出到仓库外 `/tmp`，同 `Debug` 选择集 ± 本模块）全量编译 + 链接，**0 error / 0 warning**；段增量见 §4.1。仓库内 `.eide/eide.yml` 仍需用户 `Reload Project` 后才会被 EIDE 自身识别 |
+| 历史链接验证 | 初次接入的 A/B 对照构建通过，0 错误、0 警告。旧帧头下的段增量见 §4.1。 |
 | 实机联调 | **未做**（本轮不烧录） |
 
 ---
@@ -324,9 +303,9 @@ SRAM 合计 +136B（`._user_heap_stack` 不变）。
 | 清屏（空文本） | `AA 01 BB 51 54 66 01 00 00 02 63 FF` | 清屏，回 `1B` |
 | 亮度最亮 | `AA 01 BB 4B 4C 00 00` | 8 档，回 `1B` |
 | 亮度最暗 | `AA 01 BB 4B 4C 03 03` | 2 档，回 `1B` |
-| 绿灯亮 | `AA 01 BB 4B 5A FF 00 FF` | PD14 高，回 `1B` |
-| 红灯亮 | `AA 01 BB 4B 5A 01 01 00` | PD14 低，回 `1B` |
-| 报警开 | `AA 01 BB 4B 5A 01 02 FF` | PD15 高，回 `1B` |
+| 绿灯亮 | `AA 01 BB 4B 5A FF 00 FF` | 默认 `DefaultTL` 下 PD14 高，回 `1B` |
+| 红灯亮 | `AA 01 BB 4B 5A 01 01 00` | 默认 `DefaultTL` 下 PD14 低，回 `1B` |
+| 报警开 | `AA 01 BB 4B 5A 01 02 FF` | 默认 `DefaultFL` 下 PD15 高，回 `1B` |
 | 礼貌语 1 | `AA 01 BB 56 4F 00 01 FF` | 播「您好,欢迎光临」，回 `1B` |
 | 收费 12345.67 | `AA 01 BB 56 4F 01 31 32 33 34 35 36 37 FF` | 播「您好,请交费12345.67元」，回 `1B` |
 | 全屏红 | `AA 01 BB 01 01 00 00` | 整屏红，不回 |

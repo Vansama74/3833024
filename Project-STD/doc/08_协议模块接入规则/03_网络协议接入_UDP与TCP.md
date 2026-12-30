@@ -1,13 +1,12 @@
 # 03 网络协议接入（UDP 与 TCP）
 
-> 通用规则见 `01`。本文讲网口专项：RJ45 共享 RB、UDP/TCP 逻辑通道、LwIP 约束、与串口协议的混合规则。
+> 通用规则见 `01`。网络槽、注册和回包按本篇及 `doc/05-01` 执行。
 
 ---
 
-## 1. RJ45 共享 RB 与逻辑通道
+## 1. 按逻辑通道提供静态环缓
 
-- 物理 RB 只有一个：`RB_SLOT_RJ45`，容量 `RB_SIZE_RJ45 (1536U)`（`app_dispatch.h:37`，注释：≥ IAP 最大帧 1044 + 余量）。
-- 逻辑通道共享该槽（`app_dispatch.h:47-58`）：
+`app_dispatch.c` 的 `s_slots[]` 以 `CH_ID_*` 为下标。TCP Server、Client 各有 1024 B，三个 UDP 实例和 MQTT 各有 1536 B。环缓留空一字节。同一通道上的协议共享该通道的 RB 和互斥量。
 
 | CH_ID | 值 | 传输 | 通道实现（端口来源） |
 |---|---|---|---|
@@ -18,13 +17,34 @@
 | `CH_ID_UDP_CQ` | 7 | LwIP UDP | `app_udp.c`（CQ 业务口：`PROTO_CHONGQING` 读 Sector1 `net_cfg.udp_port` 默认 20103；dev 共存构建固定 20103） |
 | `CH_ID_UDP_GZOL` | 8 | LwIP UDP | `app_udp.c`（GZ_OL 专用业务口：读 Sector1 **`net_cfg.port`**，与 TCP 业务口同号不同协议栈；空/0 回退 9528；与 10011/CQ 同号跳过绑定——2026-09-14 用户裁决，doc/14 §13） |
 
-- 协议侧提供 RB：`RB_PROVIDE_WEAK(rb_provide_rj45, RB_SIZE_RJ45)`（IAP `app_iap.c:20`、LDI `app_ldi.c:17`、CQ `app_cq_proto.c:43`）。
-  **反例（2026-09-14，贵州治超 GZ_OL）**：串口协议追加网口绑定时**不要**再 provide，
-  只用 `app_proto_acquire_buf(RB_SLOT_RJ45, RB_SIZE_RJ45)` 取用——多个同槽 provide 会由
-  链接器合并为一份，但若某裁剪口径把既有提供者全排除会凭空多出 1536B；只 acquire 时
-  该槽无提供者则返回 `nullptr`，协议应静默跳过网口绑定（GZ_OL `gz_ol_proto_init` 范式）。
-- **每逻辑通道独立 mask + bind**（doc/05-01 §2.3）：LDI 一次 `ldi_module_init` 里 register 三次拿三个 mask，分别 bind TCP_SERVER/TCP_CLIENT/UDP（`app_ldi.c:242-252`），三 mask 共用 `g_ldi_msg_queue`。**禁止单 mask 绑多通道**。
-- 风险门禁（doc/05-01 §2.4）：TCP 流 / UDP 报可能在同一 RJ45 RB 交错排列。以单网口业务为主时维持共享 1536；若 TCP 与 UDP 同时高压收发，评估拆逻辑 RB——新协议接入先按共享设计，超出预算再提案。
+历史上贵州治超曾只申请共享网口槽。现由每个协议模块为自己使用的通道声明 `RB_PROVIDE_WEAK`。同名提供者由链接器合并，单独选编时也有槽体。TCP 两端用 `rb_provide_tcp_server`、`rb_provide_tcp_client` 和 `RB_SIZE_TCP`。UDP 三口依次用 `rb_provide_udp`、`rb_provide_udp_cq`、`rb_provide_udp_gzol`，MQTT 用 `rb_provide_mqtt`，后四者均用 `RB_SIZE_RJ45`。
+
+以已创建静态帧队列 `queue` 的双 UDP 协议为例，在模块初始化期间逐通道注册。每次调用完成取槽、注册 probe 和绑定。分别检查返回值并设置队列，禁止复用一个 mask 绑定多条通道。
+
+```c
+RB_PROVIDE_WEAK(rb_provide_udp, RB_SIZE_RJ45);
+RB_PROVIDE_WEAK(rb_provide_udp_cq, RB_SIZE_RJ45);
+
+static void register_ports(osMessageQueueId_t queue)
+{
+    proto_mask_t discovery = app_proto_register_channel(cq_probe_frame, CH_ID_UDP);
+    proto_mask_t business = app_proto_register_channel(cq_probe_frame, CH_ID_UDP_CQ);
+    if (discovery)
+        app_proto_set_frame_queue(discovery, queue);
+    if (business)
+        app_proto_set_frame_queue(business, queue);
+}
+```
+
+检查必需端口的 mask 均非零。槽体缺失、尺寸错误或非法绑定可查 `g_dispatch_bind_fail_count`。LDI 对 TCP 两端和 UDP 10011 分别注册，三个 mask 共用 `g_ldi_msg_queue`。
+
+### 接收与排队
+
+- UDP 从 pbuf 链按 `tot_len` 整报复制，跨环尾两段均成功才发布写指针。UDP 等待整报空间最多 10 ms，短复制立即拒绝。MQTT 在 tcpip 线程零等待取锁，整块提交或立即拒绝。入环失败查 `g_dispatch_rx_drop_count[id]`。串口的 20 ms 等待预算与缺口处理见[串口协议接入 §3](02_串口协议接入.md)。
+- `ch_queue` 深度 1，只投递 `uint32_t` 唤醒令牌，已满即合并。收到令牌或空闲等待 100 ms 后扫描所有已绑定槽。每槽每轮最多处理四次，第四次有进展且仍有数据则再次唤醒。
+- 仅探测当前 `ch_proto_map[id]` 中的协议。WAIT、FAKE 继续尝试，首个有效 READY 取帧、SKIP 跳帧。网络通道无消费且有 WAIT 时按本槽头部指纹计时，超过默认 1000 ms 跳一字节。
+- MCU 上 `frame_msg_t` 的 12 B 头由 `ch`、`link_gen`、`data_len` 组成。按最大整帧长度分配队列项，读出时记录代次。释放 RB 锁后投递，最多等 10 ms。队列缺失、项尺寸不匹配或投递失败时帧已出环，累计 `g_dispatch_drop_count`。
+- 网络协议出队先用 `app_frame_current(msg)` 核对通道与代次。注册和注销均在本槽锁内清空环缓、将接收状态复位为 `RX_IDLE` 并递增代次，已排队的旧帧靠出队检查丢弃。
 
 ## 2. UDP 范例
 
@@ -38,12 +58,12 @@
 
 ### 2.2 LDI UDP 搜索（21H/12H）
 
-- LDI 协议 bind UDP 通道用于「创迪发现口」搜索/应答（`app_udp.c` 注释：同端口 10011 承载 LDI 21H/12H 搜索与 IAP 升级，按帧头分流）。**注意区分两个端口语义**：10011 仅为搜索/上报的 UDP 传输渠道；12H 应答与 IAP 0x01 上报内容中的 `port` 字段是设备「配置功能端口」（TCP 业务口 9528，见 doc/07 §12 ④）。LDI probe 首字节 `0xFF` 快拒 + STX `0xFF 0xFF` + CRC16-XMODEM（`app_ldi.c:313-373`）。
-- **12H 应答发送顺序（2026-08-21）**：广播为主（`app_udp_broadcast` 先发，复用常驻 conn 不占 netconn 池）、回源为辅（`channel_send` 后发、失败静默）——回源依赖通道级 src 快照，多协议交错下可能发错目标，广播是可靠路径。
+- LDI 协议 bind UDP 通道用于「创迪发现口」搜索/应答（`app_udp.c` 注释：同端口 10011 承载 LDI 21H/12H 搜索与 IAP 升级，按帧头分流）。**注意区分两个端口语义**：此处 10011 指 LDI 搜索/上报使用的 UDP 传输端口；12H 应答与 IAP 0x01 上报内容中的 `port` 字段是设备「配置功能端口」（TCP 业务口 9528，见 doc/07 §12 ④）。LDI probe 首字节 `0xFF` 快拒 + STX `0xFF 0xFF` + CRC16-XMODEM（`ldi_probe_frame`）。
+- **12H 应答发送顺序（2026-08-21）**：广播为主（`app_udp_broadcast` 先发，复用常驻 conn 不占 netconn 池）、回源为辅（`channel_send_gen` 携带 `g_ldi.rsp_gen` 后发、失败静默）——回源依赖通道级 src 快照，多协议交错下可能发错目标，广播是可靠路径。
 
 ### 2.3 UDP 通道实现要点（新协议发包侧）
 
-- 应答直接 `channel_send(ch, data, len)`：`udp_ch_send` 用 `udp->src_ip` 重建 `ip_addr_t` 发回源地址（`app_udp.c`）——**通道层自动回源，协议层无需管理 IP**。
+- 常规 UDP 单播由 `udp_ch_send` 按本实例最近的 `src_ip/src_port` 发送。`channel_send_gen` 可核对通道代次，无法定位同一代次内的不同发包者。
 - **⚠️ 应答负载必须是 SRAM 持久缓冲，绝不能是函数栈数组**（2026-11-17 青海实测踩坑，网口直接打死）：
   1. `udp_ch_send` 走 `netbuf_ref()`，**只登记指针、不拷贝数据**；
   2. `pl_eth.c` 的 `low_level_output()` 是**零拷贝**，直接把 `pbuf->payload` 填进 ETH DMA 发送描述符；
@@ -62,22 +82,17 @@
   （10011 / CQ / GZOL / 广播）拒绝落在 `[_sccmram, _eccmram)` 的缓冲，并累加
   `g_udp_ccm_reject_cnt`（调试器 Watch 读，恒为 0 才正常）。它只兜底，不替代正确写法。
 - **10011 端口语义**：该口是 STD 统一「发现口」+ IAP 升级口 + 地区协议（GZ_OL）兼容业务口。
-  新增协议绑该口前先复核**首字节互斥**（IAP `0x5A` / LDI `0xFF` / CQ `'{'` 或 `FF FF`+12B），
-  并在文档写清**外场上位机的目标端口**——源固件私口（如 9K23881580 的 10028）在本固件上
-  不监听，联调必须把上位机目标改到本固件实际监听口（GZ_OL 先例见 doc/14 §11）。
+  同口新增协议要逐一核查探测链。IAP 以 `5A`、贵州治超以 `54` 开头。LDI 与重庆二进制同为 `FF FF`，LDI 对 `data_len == 2` 返回 FAKE，重庆精确匹配两种 12 B 请求。
+  青海与重庆 JSON 同以 `{` 开头。重庆按括号深度判定，可能先认领青海帧，不能假定首字节互斥。应核对实际注册顺序并做同口回归。联调目标取固件实际监听口（GZ_OL 先例见 doc/14 §11）。
 - **第二条/第 N 条 UDP 实例范式（2026-09-14 起两个先例：`CH_ID_UDP_CQ`、`CH_ID_UDP_GZOL`）**：
   当协议需要**自己的服务口**（可配置或与既有口不同）时，在 `app_udp.c` **镜像实例**
   （`udp_xxx_task` + `udp_xxx_connect_task` + 私有 `_xxx_ch_send` + 模板 + 通道级单例），
   而不是让多条协议挤同一口：
-  1. `app_dispatch.h` 增 `CH_ID_*` 并同步 `CH_ID_MAX`（`ch_proto_map[]`/`channels[]` 数组随之扩容）；
-  2. 端口来源**显式定义**（先例：CQ = `net_cfg.udp_port`；GZ_OL = `net_cfg.port`）——每轮重建前
-     重读（改配置 + 重启即生效），并写明**回退策略**（无效/0 → 回退出厂默认 + RTT 告警，
-     **禁止静默绑定 0**）与**同口冲突策略**（与常驻口同号 → 跳过绑定 + RTT 告警并说明降级路径）；
-  3. 实例由 `app_boot.c` 启动（无条件启动，与协议是否编入无关）；**必须在
-     `app_net_boot_apply()` 之后**（端口已按 Sector1 应用）；
-  4. 协议侧 `app_proto_bind_channel(mask, CH_ID_*)`；**同槽 RB 只 acquire 不 provide**；
-  5. 资源核算（doc/06 纪律）：+1 常驻 netconn + 1 UDP PCB（取自 `MEMP_NUM_NETCONN`/
-     `MEMP_NUM_UDP_PCB` 池，须核对余量）+ 2 任务栈（各 1KB，ucHeap）+ 通道实例静态 ~20B；
+  1. 在 `app_dispatch.h` 扩展 `CH_ID_*` 和 `CH_ID_MAX`，在 `app_dispatch.c` 增加 weak 声明与 `s_slots` 条目。
+  2. 明确端口来源、无效值回退及冲突策略。GZ_OL 与 10011 或 CQ 端口同号时跳过专用口绑定。
+  3. 在 `app_boot.c` 中，网络配置生效后按 `app_dispatch_channel_has_proto` 启动。
+  4. 协议模块提供对应 weak 槽，逐通道调用 `app_proto_register_channel` 并关联帧队列。
+  5. 核算独立 RB、互斥量、通道对象、监听和接收任务、netconn 与 UDP PCB 的预算。
   6. 台账同步：doc/14（协议文档）、doc/PROJECT_MANUAL.md 通道映射、doc/05-01 通道矩阵、doc/06-04 占用账。
 - **源地址快照是通道级单例（每实例一份）**：`udp_channel_t.src_ip`/`src_port` 每次收包覆盖，
   帧经队列排队期间若有其它客户端发包会覆盖快照 → 协议应答可能发往最后发包者。
@@ -87,21 +102,11 @@
 
 ## 3. TCP 范例（LDI 双通道）
 
-- LDI 同时注册 TCP Server + TCP Client + UDP 三 mask（`app_ldi.c:242-252`）。
-- **掩码隔离：同首字节协议的共存手段（2026-09-17 云南治超先例）**：`app_dispatch.c` 的
-  `frame_dispatch_task` 先取 `proto = ch_proto_map[ch->ch_id]`，只有绑定在该通道上的协议才进
-  probe 链（`app_dispatch.c:252`/内层 `:303`）。因此**首字节相同、但绑不同逻辑通道**的两个协议
-  **不存在 probe 竞争**——云南治超（`'{'` 帧族）绑 TCP Server/Client，重庆 CQ（JSON 亦 `'{'` 开头、
-  probe 做花括号深度扫描会抢认领 `7B 31 00 7D`）只绑 `CH_ID_UDP`/`CH_ID_UDP_CQ`，故 TCP 链上
-  CQ probe 根本不会被调用；云南治超亦**不绑 10011** → CQ 行为零削弱、**未触碰 CQ 源码**。
-  反向安全由命令字白名单保证（CQ JSON 第二字节 `'"'`、CQ 二进制首字节 `0xFF` → 本 probe FAKE；
-  半帧 `avail<3` → WAIT 而调度器继续探测下一协议）。设计启示：**新协议与既有协议首字节冲突时，
-  优先评估「换逻辑通道（掩码隔离）」而非改 probe 或依赖源码收录序**。详见 doc/15 §1/§7。
-- **通道状态**：`channel_t.state`（`CH_STATE_UP/DOWN`，`app_dispatch.h:59-61`）。TCP 连接建立时 `tcp_channel_init` / `tcp_client_channel_init` 置 `CH_STATE_UP` + `app_channel_register`；断开时 conn 任务置 `ops=nullptr`、`state=DOWN`、`app_channel_register(..., nullptr)`。
-- **断链状态机复位先例**：LDI 采用「**会话锚点 + 边沿复位**」——认证成功时把通道 ID 与实例地址记入 `ldi_ctx_t`（`sess_ch_id`/`sess_ch`），定时任务只在锚点存在且其通道被销毁/换实例/不再 `CH_STATE_UP` 时**复位一次**（`state → UNINIT` 并清锚点）；**无锚点时不拉平状态**（否则只连 TCP Server 的平台永远认证不上），且复位是边沿而非电平（不会每秒重复复位、不刷计时）。新协议若有会话状态机，必须设计等价的断链复位路径。权威描述见 `doc/02_LDI协议与外设接口/LDI会话状态机与命令门禁.md` §4。
-- **TCP Client 远端未配置不连（2026-09-18）**：编译期默认 `0.0.0.0:0`（IP 全 0 或 `port==0` 视为未配置）。`app_boot` 两口径仍 `app_tcp_client_start()`，但 idle **不** `netconn_new` / **不** connect，去重打 `[tcp_cli] idle (remote unset)`。远端只经 `app_tcp_client_set_remote` 注入（现行唯一调用方 = LDI 装载；绑本通道 ≠ 配置远端，YN_OL 先例）。排除 LDI 的镜像不再对历史硬编码 `192.168.2.17:9529` 外连。
-- TCP 客户端非阻塞 connect + 4s 轮询（`tcp_client_task`），keepalive idle 10s / intvl 2s / cnt 3（`tcp_keepaliveinit`）——新协议用 TCP Client 模式可直接复用通道，不改 `app_tcp_client.c`。
-- 若新协议需要新端口/新远端：用 `app_tcp_server_set_port()` / `app_tcp_client_set_remote(ip, port)`（后者释放 `client_disconnect_sem`：已连接则踢重连，idle 则下一秒进入 connect；改回哨兵则拆连接回 idle）；两个通道实例是单例，**多远端需求需要评估扩通道，不在接入范围内**。
+- LDI、云南治超和云南信息提示屏模块（`ProtocolParser_YunNan_Infor`）均为 TCP 两端分别提供槽和注册 mask。重庆只在两个 UDP 通道探测。云南两个模块同用 `{` 帧头，量产由同名守卫互斥，开发构建豁免守卫时须核对命令和长度判定，跨通道隔离无法消除同通道歧义。
+- `tcp_client_task` 一个任务负责远端快照、非阻塞连接、接收、拆连、重试。远端 IP 全零或端口为零时不建连接，每秒复查。`app_tcp_client_set_remote` 在任务启动前保存配置，运行中更新配置并标记断链，握手后发布连接前再次检查。Server 串行处理 accept 与接收。
+- 两端分别遍历 netbuf 各段。TCP 按可用空间分段入环，写不完时唤醒分发并让出 CPU，等待空间预算 100 ms。`app_channel_dispatch` 返回 false 就退出接收并拆连，不能截断后继续拼接。
+- Server 与 Client 分别使用 `tcp_srv_tx_lock` 和 `tcp_cli_tx_lock`。回复用 `channel_send_gen(msg->ch, data, len, msg->link_gen)`，异步发送须连同代次保存。两端均在各自锁内再核对实例、代次、连接和状态，非阻塞短写共用整帧 5 s 预算，写不完整标记断链。接收退出后持本端锁注销通道、置 DOWN、清指针并关闭和删除连接，再进入下一轮。
+- LDI 会话锚点记录通道 ID、实例和 `sess_gen`。定时任务遇到实例失效、非 UP 或代次变化会清锚点并回到 `UNINIT`，同地址重连也需重新认证。
 
 ## 4. LwIP 约束
 
@@ -111,7 +116,7 @@
 
 ## 5. 网络协议与串口协议混合规则
 
-- **按槽绑定**：协议绑哪个 CH_ID 就吃哪个物理口的数据（RJ45 槽 / RS485 槽 / RS232 槽互不相通）。同一协议可同时绑网口和串口（如青海绑 RS485+RS232+`CH_ID_UDP`（10011），LDI 绑三网口逻辑通道）——每通道一个 mask，probe 对 `ch` 参数通常不区分（除应答回源）。
-- **同槽链式 probe**：RJ45 上 IAP/LDI 靠首字节（0x5A vs 0xFF）共存；RS485 上多地区协议靠帧头/第二字节共存（见 `02 §4`）。跨槽协议永远不存在 probe 竞争。
+- **按槽绑定**：协议只探测已绑定的逻辑通道。同一协议可同时绑网口和串口（如青海绑 RS485+RS232+`CH_ID_UDP`（10011），LDI 绑三网口逻辑通道）——每通道一个 mask，probe 对 `ch` 参数通常不区分（除应答回源）。
+- **同槽链式 probe**：UDP 10011 上 IAP/LDI 靠首字节（0x5A vs 0xFF）共存；RS485 上多地区协议靠帧头/第二字节共存（见 `02 §4`）。跨槽协议永远不存在 probe 竞争。
 - **禁绑**：`CH_ID_RS232_1` 对任何协议（含网络协议）禁绑。
-- 混合部署时注意 queue 深度与 payload 上限按**本协议绑定通道的最小 RB** 设计（如同时绑 RS485+RS232 时按 768 约束，绑 RJ45 时按 1536 约束）。
+- 混合部署时，最大整帧须同时满足各接收槽可用容量和 `FRAME_DATA_MAX_LEN`（1044 B）。队列单项按 `sizeof(frame_msg_t) + 最大整帧字节数` 计算，深度按突发量与消费速度选择。

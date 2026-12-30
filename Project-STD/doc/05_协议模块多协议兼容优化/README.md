@@ -2,7 +2,7 @@
 
 > 〔2026-10-13〕本仓库 Makefile 已移除，构建仅 EIDE；本文中以 make 为入口的命令一律作废（历史记录），口径迁移见 doc/构建开关总表.md §7。
 
-> **范围**：一物理通道一环缓、多协议链式解析、协议绑定与兼容门禁、协议帧 queue 深度。  
+> **范围**：一逻辑通道一环缓、多协议链式解析、协议绑定与兼容门禁、协议帧 queue 深度。
 > **状态**：功能 **已实现**（2026-08-14 对齐代码；含 RB/queue 瘦身修订）。  
 > **非本目录**：SRAM/CCM 分区、堆 → [`../06_SRAM内部分数据迁移/`](../06_SRAM内部分数据迁移/README.md)；LDI 依赖 IAP 配置存储 → [`../07_LDI与IAP配置解耦/`](../07_LDI与IAP配置解耦/README.md)。
 
@@ -13,7 +13,7 @@
 | 文件 | 角色 |
 |------|------|
 | [01_architecture.md](./01_architecture.md) | **设计规范**（现行） |
-| [02_as_built_status.md](./02_as_built_status.md) | **落地对照**（代码事实 + DoD + queue 深度） |
+| [02_as_built_status.md](./02_as_built_status.md) | **历史快照**（2026-08-14 DoD 与旧 queue 口径，仅供追溯） |
 | 〔已归档〕堆压力副作用（结构治理在 06，已回退）→ `doc/00_变更历史.md` |
 
 ## 与 06 / 07 的分工
@@ -28,10 +28,10 @@
 
 ## 快速结论
 
-- 三槽：**`RJ45=1536` / `RS485=768` / `RS232=768`**，体在 SRAM，`RB_PROVIDE_WEAK` 按需提供。
+- 每个逻辑通道独立 RB：RS485/RS232 为 768B，TCP Server/Client、UDP 各实例和 MQTT 由实际协议提供对应槽体，不能依赖共享 RJ45 槽。
 - 帧 queue（静态，不占 `ucHeap`）：IAP **2** / LDI **4** / 青海 **3** / RLS **2** / AH_MQTT **3**（RLS/AH 为源码口径；现行 EIDE Debug 未编入，仅 Makefile 全编）。
-- 同物理口多协议：包级写入去重 + 持锁链式 probe。
+- 同一逻辑通道多协议：按通道掩码链式 probe，跨通道互不竞争；入环和唤醒按通道处理。
 - IAP 仅 UDP；LDI 仅 TCP/UDP（RJ45）；RS232_1 语音旁路禁 bind。
-- 目录选编：排除协议目录可裁解析器；现行 **EIDE Debug 已排除 RLS/AH_MQTT**（仅编 IAP+LDI+青海），**Makefile 全量编入**；配置层已抽至 `Application/Config/app_board_net_cfg.c`，**排除整个 IAP/ 目录不影响 LDI 链接**（见 07）。
+- 目录选编：排除协议目录可裁解析器；现行 **EIDE Debug 已排除 RLS/AH_MQTT**（仅编 IAP+LDI+青海），**仅 EIDE 构建，Makefile 已删除**；配置层已抽至 `Application/Config/app_board_net_cfg.c`，**排除整个 IAP/ 目录不影响 LDI 链接**（见 07）。
 
 阅读顺序：`01` → `02`；堆/CCM → `06`；LDI 选编 → `07`。

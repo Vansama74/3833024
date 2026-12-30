@@ -35,10 +35,16 @@ CompileFlags:
     - -isystemC:\Users\yy\.eide\tools\gcc_arm\lib\gcc\arm-none-eabi\15.2.1\include
     - -isystemC:\Users\yy\.eide\tools\gcc_arm\lib\gcc\arm-none-eabi\15.2.1\include-fixed
     - -isystemC:\Users\yy\.eide\tools\gcc_arm\arm-none-eabi\include
+    - -isystem/Applications/ArmGNUToolchain/14.2.rel1/arm-none-eabi/arm-none-eabi/include/c++/14.2.1
+    - -isystem/Applications/ArmGNUToolchain/14.2.rel1/arm-none-eabi/arm-none-eabi/include/c++/14.2.1/arm-none-eabi/thumb/v7e-m+fp/hard
+    - -isystem/Applications/ArmGNUToolchain/14.2.rel1/arm-none-eabi/arm-none-eabi/include/c++/14.2.1/backward
+    - -isystem/Applications/ArmGNUToolchain/14.2.rel1/arm-none-eabi/lib/gcc/arm-none-eabi/14.2.1/include
+    - -isystem/Applications/ArmGNUToolchain/14.2.rel1/arm-none-eabi/lib/gcc/arm-none-eabi/14.2.1/include-fixed
+    - -isystem/Applications/ArmGNUToolchain/14.2.rel1/arm-none-eabi/arm-none-eabi/include
   Remove:
     - -fcallgraph-info*
     - -mthumb-interwork
-  Compiler: C:\Users\yy\.eide\tools\gcc_arm\bin\arm-none-eabi-gcc.exe
+  Compiler: /Applications/ArmGNUToolchain/14.2.rel1/arm-none-eabi/bin/arm-none-eabi-gcc
   CompilationDatabase: ./../build/Project_STD/Debug
 Diagnostics:
   Suppress:

@@ -157,7 +157,7 @@ static proto_probe_sta_t yn_probe_frame(const channel_t *ch, const ring_buffer_t
 void yn_proto_handle_task(void *argument)
 {
     (void)argument;
-    static uint8_t msg_buf[YN_MSG_SIZE];
+    static _Alignas(frame_msg_t) uint8_t msg_buf[YN_MSG_SIZE];
     frame_msg_t *msg = (frame_msg_t *)msg_buf;
     for (;;) {
         if (osOK != osMessageQueueGet(s_yn_queue, msg, NULL, osWaitForever)) {

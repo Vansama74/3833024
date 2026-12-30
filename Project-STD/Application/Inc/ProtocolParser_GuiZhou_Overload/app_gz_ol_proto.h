@@ -33,9 +33,9 @@
 #define GZ_OL_FRAME_LEN_MAX (256U)
 #define GZ_OL_PAYLOAD_MAX (GZ_OL_FRAME_LEN_MAX)                  /**< 单帧载荷上限（同帧长上限） */
 #define GZ_OL_QUEUE_DEPTH (3U)                                   /**< 帧队列深度（四 mask 共用） */
-#define GZ_OL_MSG_SIZE (sizeof(frame_msg_t) + GZ_OL_PAYLOAD_MAX) /* 264 */
+#define GZ_OL_MSG_SIZE (sizeof(frame_msg_t) + GZ_OL_PAYLOAD_MAX) /* 268 */
 
-/* 契约：payload 上限须 ≤ 三槽 RB 容量（越限被 RB 截断，静默收错帧），
+/* 契约：payload 上限须 ≤ 该逻辑通道的 RB 容量（越限被 RB 截断，静默收错帧），
  * 详见 doc/08_协议模块接入规则/01_通用规则与模块骨架.md §4。 */
 
 /* ---- 0x20 立即显示载荷布局 ---- */
