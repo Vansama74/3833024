@@ -7,6 +7,15 @@
 
 #pragma once
 
+#define APP_BOOT_STR_IMPL(x) #x
+#define APP_BOOT_STR(x)      APP_BOOT_STR_IMPL(x)
+
+#ifndef PROGRAM_CODE
+#ifdef PROGRAM_CODE_VALUE
+#define PROGRAM_CODE APP_BOOT_STR(PROGRAM_CODE_VALUE)
+#else
 #define PROGRAM_CODE "9K20111BE0"
+#endif
+#endif
 
 void app_boot(void);
