@@ -60,12 +60,13 @@ static const osMessageQueueAttr_t s_ch_queue_attr = {
 /* ---- 帧分发任务缓冲区 ---- */
 static _Alignas(frame_msg_t) uint8_t _msg_dispatch_buf[sizeof(frame_msg_t) + FRAME_DATA_MAX_LEN];
 
-/* ---- WAIT 头阻塞预算状态（按通道分槽，读写均持对应 RB 锁）----
- * 进度判据 = 头部前缀指纹，不是 avail 增长：残帧卡头时新数据仍会推高 avail，
- * 按 avail 重置预算会使强制重同步永不触发（该 RB 永久不消费，见 doc/15 §9）。
- * 按 RB 分槽：全局单状态会被「另一条 RB 的到达」不断重置，卡头 RB 永不到期。
- * 通知唤醒路径与空闲超时路径共用这三个数组（见 _wait_budget_poll）。 */
-static bool     s_wait_active[CH_ID_MAX];
+/* 接收状态按通道独立，读写均持本槽 RB 锁。 */
+enum {
+    RX_IDLE,
+    RX_WAIT_HEAD, /**< 普通半帧，按头部指纹计时。 */
+    RX_DRAIN_GAP, /**< 串口入环超时，只处理缺口前已入环的数据。 */
+};
+static uint8_t  s_rx_state[CH_ID_MAX];
 static uint32_t s_wait_tick[CH_ID_MAX];
 static uint32_t s_wait_head_fp[CH_ID_MAX];
 static uint32_t s_link_gen[CH_ID_MAX];
@@ -307,16 +308,15 @@ static uint16_t _wait_budget_poll(uint8_t slot, ring_buffer_t *rb, uint16_t avai
 
     const uint32_t now = osKernelGetTickCount();
     const uint32_t fp  = _rb_head_fp(rb, avail);
-    if (!s_wait_active[slot] || fp != s_wait_head_fp[slot]) {
+    if (s_rx_state[slot] != RX_WAIT_HEAD || fp != s_wait_head_fp[slot]) {
         /* 首次等待 / 头部已前进 → 重置本 RB 的预算起点 */
-        s_wait_active[slot]  = true;
+        s_rx_state[slot]     = RX_WAIT_HEAD;
         s_wait_tick[slot]    = now;
         s_wait_head_fp[slot] = fp;
         return 0U;
     }
     if ((now - s_wait_tick[slot]) > pdMS_TO_TICKS(FRAME_WAIT_BUDGET_MS)) {
         /* 预算到期：头部前缀在预算时间内无任何前进 → 判残帧卡头，强制重同步 */
-        s_wait_active[slot] = false;
         return rb_skip(rb, 1, nullptr);
     }
     return 0U;
@@ -358,7 +358,6 @@ static bool dispatch_one(uint8_t id, ring_buffer_t *rb, frame_msg_t *msg, osMess
             continue;
         }
 
-        s_wait_active[id] = false;
         if (state == PROTO_PROBE_SKIP) {
             rb_skip(rb, len, nullptr);
         } else {
@@ -373,11 +372,15 @@ static bool dispatch_one(uint8_t id, ring_buffer_t *rb, frame_msg_t *msg, osMess
         return true;
     }
 
+    if (wait && s_rx_state[id] == RX_DRAIN_GAP) {
+        /* 所有探测器都未取走完整帧，缺失的后缀已经无法补回。 */
+        rb_flush(rb, nullptr);
+        return true;
+    }
     if (wait)
         return _wait_budget_poll(id, rb, avail) != 0U;
 
     /* 所有探测器拒绝。保留原有候选帧头集合，避免跳过坏帧后的短前缀。 */
-    s_wait_active[id] = false;
     uint16_t k = 1U;
     while (k < avail && k < 64U) {
         uint8_t b;
@@ -407,6 +410,9 @@ void frame_dispatch_task(void *argument)
                 rb_lock(rb);
                 bool progress = dispatch_one(id, rb, msg, &ready);
                 bool more = !rb_empty(rb, nullptr);
+                /* 消费后重置头部计时，串口缺口则必须等到本槽排空。 */
+                if (!more || (progress && s_rx_state[id] == RX_WAIT_HEAD))
+                    s_rx_state[id] = RX_IDLE;
                 rb_unlock(rb);
                 if (ready != nullptr &&
                     (osMessageQueueGetMsgSize(ready) < sizeof(*msg) + msg->data_len ||
@@ -433,7 +439,7 @@ void app_channel_register(channel_id_t id, channel_t *ch)
     __atomic_store_n(&g_dispatch.channels[id], nullptr, __ATOMIC_RELEASE);
     if (rb)
         rb_flush(rb, nullptr);
-    s_wait_active[id] = false;
+    s_rx_state[id] = RX_IDLE;
     __atomic_add_fetch(&s_link_gen[id], 1U, __ATOMIC_RELEASE);
     __atomic_store_n(&g_dispatch.channels[id], ch, __ATOMIC_RELEASE);
     if (rb)
@@ -524,7 +530,9 @@ bool app_channel_dispatch_packet(const channel_t *ch, const void *src, uint16_t 
             break;
         }
         if (stream) {
-            done += rb_write(rb, (const uint8_t *)src + done, len - done, nullptr);
+            /* 缺口前的完整帧仍由分发任务按序处理，新块在锁外等它排空。 */
+            if (s_rx_state[id] != RX_DRAIN_GAP)
+                done += rb_write(rb, (const uint8_t *)src + done, len - done, nullptr);
         } else if (rb_space(rb, nullptr) >= len) {
             /* 复制失败时写指针未发布。短复制不可当作空间不足重试。 */
             if (!copy_packet(rb, src, len, copy)) {
@@ -533,6 +541,10 @@ bool app_channel_dispatch_packet(const channel_t *ch, const void *src, uint16_t 
             }
             done = len;
         }
+        /* 串口必须在解锁前标记缺口，防止分发任务已排空后才设标记。 */
+        const bool uart_timeout = uart && done < len && osKernelGetTickCount() - start >= pdMS_TO_TICKS(wait_ms);
+        if (uart_timeout)
+            s_rx_state[id] = RX_DRAIN_GAP;
         rb_unlock(rb);
         if (done == len) {
             dispatch_wake();
@@ -541,7 +553,7 @@ bool app_channel_dispatch_packet(const channel_t *ch, const void *src, uint16_t 
         if (!wait_ms || (!stream && len >= rb->size))
             break;
         dispatch_wake();
-        if (osKernelGetTickCount() - start >= pdMS_TO_TICKS(wait_ms))
+        if (uart ? uart_timeout : osKernelGetTickCount() - start >= pdMS_TO_TICKS(wait_ms))
             break;
         osDelay(1U);
     } while (done < len);

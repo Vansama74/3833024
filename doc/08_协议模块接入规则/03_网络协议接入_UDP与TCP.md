@@ -40,11 +40,11 @@ static void register_ports(osMessageQueueId_t queue)
 
 ### 接收与排队
 
-- UDP 从 pbuf 链按 `tot_len` 整报复制，跨环尾两段均成功才发布写指针。MQTT 在 tcpip 线程零等待取锁。UDP 等待整报空间最多 10 ms，短复制立即拒绝。串口分段写入，空间等待预算 20 ms。等待前唤醒分发，锁外让步。MQTT 整块提交或立即拒绝，入环失败查 `g_dispatch_rx_drop_count[id]`。
+- UDP 从 pbuf 链按 `tot_len` 整报复制，跨环尾两段均成功才发布写指针。UDP 等待整报空间最多 10 ms，短复制立即拒绝。MQTT 在 tcpip 线程零等待取锁，整块提交或立即拒绝。入环失败查 `g_dispatch_rx_drop_count[id]`。串口的 20 ms 等待预算与缺口处理见[串口协议接入 §3](02_串口协议接入.md)。
 - `ch_queue` 深度 1，只投递 `uint32_t` 唤醒令牌，已满即合并。收到令牌或空闲等待 100 ms 后扫描所有已绑定槽。每槽每轮最多处理四次，第四次有进展且仍有数据则再次唤醒。
-- 仅探测当前 `ch_proto_map[id]` 中的协议。WAIT、FAKE 继续尝试，首个有效 READY 取帧、SKIP 跳帧。无消费且有 WAIT 时按本槽头部指纹计时，超过默认 1000 ms 跳一字节。
+- 仅探测当前 `ch_proto_map[id]` 中的协议。WAIT、FAKE 继续尝试，首个有效 READY 取帧、SKIP 跳帧。网络通道无消费且有 WAIT 时按本槽头部指纹计时，超过默认 1000 ms 跳一字节。
 - MCU 上 `frame_msg_t` 的 12 B 头由 `ch`、`link_gen`、`data_len` 组成。按最大整帧长度分配队列项，读出时记录代次。释放 RB 锁后投递，最多等 10 ms。队列缺失、项尺寸不匹配或投递失败时帧已出环，累计 `g_dispatch_drop_count`。
-- 网络协议出队先用 `app_frame_current(msg)` 核对通道与代次。注册和注销均在本槽锁内清环、清 WAIT 并递增代次，已排队的旧帧靠出队检查丢弃。
+- 网络协议出队先用 `app_frame_current(msg)` 核对通道与代次。注册和注销均在本槽锁内清空环缓、将接收状态复位为 `RX_IDLE` 并递增代次，已排队的旧帧靠出队检查丢弃。
 
 ## 2. UDP 范例
 

@@ -891,7 +891,7 @@ app_render(&(render_cfg_t){
 
 **队列与背压**。MCU 上 `frame_msg_t` 头共 12 B，依次为 `ch`、`link_gen`、`data_len`，各 4 B。单项容量按头加最大整帧计算。队列未就绪、单项不足或超过 1056 B、等待 10 ms 仍未投递成功，均累计 `g_dispatch_drop_count`，已读出的帧不回填。入环失败另查 `g_dispatch_rx_drop_count[id]`。
 
-**代次与发送**。注册和注销都在本槽锁内撤下旧实例、清环、清 WAIT 并递增代次，再发布新指针。已入队的帧保留取帧代次，网络协议出队先查 `app_frame_current(msg)`。TCP 回包用 `channel_send_gen` 传入原代次，异步发送也要保留它。普通 `channel_send` 取的是发送时的代次，单凭同一静态地址无法识别重连。
+**代次与发送**。注册和注销都在本槽锁内撤下旧实例、清空环缓并将接收状态复位为 `RX_IDLE`，结束半帧等待或串口缺口处理。随后递增代次，再发布新指针。已入队的帧保留取帧代次，网络协议出队先查 `app_frame_current(msg)`。TCP 回包用 `channel_send_gen` 传入原代次，异步发送也要保留它。普通 `channel_send` 取的是发送时的代次，单凭同一静态地址无法识别重连。
 
 **通道启动按绑定（2026-10-08 C3-D 加固）**：绑定关系由 `app_proto_bind_channel()` 在 `sw_board_init()`（`sw_app_initcall`）中声明，**早于 `app_boot.c` 的通道启动**（当时全仓 **35** 处 bind 调用点均在 initcall 注册函数内 —— 结构校验脚本 `.analysis/audit_20261008/landing_20261008/check_channel_gate.py` 15/15；**新增协议/bind 时必须保持「bind 在 initcall 内」这一前提**）；启动编排先查 `app_dispatch_channel_has_proto(ch_id)`（只读、越界返回 false）——**有绑定照常启动、无绑定跳过**，从根上消除「口绑上了但无协议消费」（此前静默丢数据 + 零日志）并省 netconn / DMA RX；TCP Server/Client、UDP 10011、UDP_CQ、UDP_GZOL、RS485、RS232 七条全部按此启动（`app_rs232_1_start()` 是 USART6 语音 TX 桩，无通道任务、协议禁止 bind，保持无条件调用）。
 
@@ -900,7 +900,8 @@ app_render(&(render_cfg_t){
 - TCP Server 与 Client 各用 `RB_SIZE_TCP`（1024 B），UDP 10011、UDP_CQ、UDP_GZOL 和 MQTT 各用 `RB_SIZE_RJ45`（1536 B），两路串口各 768 B。每槽留空一字节。
 - **RB_PROVIDE_WEAK 编译期按需提供**：协议 TU 以 `RB_PROVIDE_WEAK(rb_provide_xxx, size)` 提供 RB 体；未编入任何协议的槽为 NULL（`app_proto_acquire_buf` 返回 nullptr）。
 - 每个协议为其通道提供同名 weak 槽，按通道初始化互斥量。同一通道上的多个协议共享字节流。槽或绑定异常查 `g_dispatch_bind_fail_count`。
-- 只按 `ch_proto_map[id]` 的置位从低到高探测。首个有效 READY 或 SKIP 消费，WAIT 和 FAKE 继续试下一协议。无人消费时，有 WAIT 则计时，全拒绝则向下一候选帧头重同步，单次最多跳 64 字节。
+- 只按 `ch_proto_map[id]` 的置位从低到高探测。首个有效 READY 或 SKIP 消费，WAIT 和 FAKE 继续试下一协议。无人消费时，有 WAIT 通常按头部指纹计时，全拒绝则向下一候选帧头重同步，单次最多跳 64 字节。
+- **串口入环超时**。RS485 或 RS232 在 20 ms 内未写完当前块时，分发器标记本槽的数据缺口。先处理此前可识别的完整帧，无人消费且有 WAIT 时立即丢弃本槽未读尾部。新块等本槽排空后再写，防止跨缺口拼帧。每个超时块计入 `g_dispatch_rx_drop_count[id]`。
 - UDP 10011 上 LDI 对 `data_len == 2` 返回 FAKE，重庆可精确匹配两种 12 B 二进制请求。青海与重庆 JSON 都以 `{` 起始，重庆的括号扫描可能先认领青海帧，需按实际注册顺序核查。
 - **WAIT 头阻塞预算 + 空闲滴答（2026-10-15）**：帧头匹配但数据未到齐时，头部前缀指纹（前 `min(4,avail)` 字节 + 字节数）在 `FRAME_WAIT_BUDGET_MS`（默认 1000ms，按通道 ID 分槽计时）内无前进 → 判「残帧卡头」强制 `rb_skip(1)` 重同步（判据**绝非** `avail` 增长）；`frame_dispatch_task` 的等待由 `osWaitForever` 改为 `DISPATCH_IDLE_POLL_MS`（默认 100ms，`#ifndef` 可覆盖）空闲滴答，**超时且无通知时**对在册 RB 兑现同一预算（同一 `_wait_budget_poll`）——总线空闲时残帧也会被清理，不必等下一次总线活动（如 3 秒心跳的 `0x0D`）把它补齐成一个「看似合法」的帧。权威说明见 doc/05 §3.1、开关表见 doc/构建开关总表.md §1。
 - **probe 首字节快拒**：探测函数首字节不匹配即返回 FAKE，禁止盲 WAIT 阻塞链式探测。

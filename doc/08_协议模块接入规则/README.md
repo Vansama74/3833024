@@ -32,7 +32,7 @@
 2. **注册五步**：网络协议先按每个实际使用的 `CH_ID_*` 提供独立 `RB_PROVIDE_WEAK` 槽，再调用 `app_proto_register_channel` 完成取槽、注册和绑定，最后 `app_proto_set_frame_queue`，并用 `sw_app_initcall` 建任务。串口协议可按 `app_proto_acquire_buf` + `app_proto_register` + `app_proto_bind_channel` 分步注册。
 3. **probe 是纯函数**：只 `rb_peek`，无副作用；`avail==0` 必须返回 `PROTO_PROBE_FAKE`；首字节不匹配立即 FAKE（快拒）。
 4. **仅 READY/SKIP 写 `*total_len`**；长度必须有上下界、尾字节必须校验。
-5. **链式聚合**。WAIT 和 FAKE 都会继续尝试下一协议。一轮无消费且出现 WAIT 时按头部指纹等待，默认超过 1000 ms 跳 1 字节。全部拒绝时寻找下一候选帧头，每次最多跳 64 字节。
+5. **链式聚合**。WAIT 和 FAKE 都会继续尝试下一协议。一轮无消费且出现 WAIT 时，若串口入环超时已造成缺口，丢弃本槽未读尾部。其余情况按头部指纹等待，默认超过 1000 ms 跳 1 字节。全部拒绝时寻找下一候选帧头，每次最多跳 64 字节。
 6. **帧队列静态分配**（`StaticQueue_t`），深度惯例 2~4；最大整帧必须能放进对应 RB 的可用空间（容量减 1），并在 payload 宏处留一行契约注释（含越限后果；业务代码不用编译期断言，见 `doc/18_注释规范.md` §2）。
 7. **一个逻辑通道一个 RB**：RS485、RS232 各有独立 768B 槽；TCP Server/Client、UDP 各实例和 MQTT 按通道提供独立槽，网络协议不得依赖共享 RJ45 槽。
 8. **`CH_ID_RS232_1`（USART6）语音 TX 专用，禁止任何协议 bind**。

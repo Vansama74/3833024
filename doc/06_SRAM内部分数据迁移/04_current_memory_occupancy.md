@@ -1044,6 +1044,8 @@ Project_STD，STM32F407ZG，Debug，Arm GNU 14.2.Rel1。基于 `2ef6b69` 加灯�
 
 追加验证只覆盖这两种配置，未对其余组合重新采样。
 
+**串口入环超时修正后的复测**（2026-12-30）。仅重建默认云南信息配置，201 个 C 文件。分发器复用每通道 1 B 的接收状态，`s_rx_state` 合计 9 B。未新增任务、队列或动态分配。`.data` 896 B、`.bss` 112236 B、`._user_heap_stack` 2564 B，SRAM 合计 115696 B，余 15376 B。CCMRAM 占 23320 B，余 42216 B。Flash 占 246856 B，较上表默认配置增加 336 B。其余配置的表中数据均为此次修正前的测量值。
+
 ### §8.5 永久诊断与错误处理（**设施已随 2026-09-29 瘦身轮删除；RTT 底层保留**）
 
 | 设施（历史） | 位置 | 原作用 |
@@ -1057,8 +1059,7 @@ Project_STD，STM32F407ZG，Debug，Arm GNU 14.2.Rel1。基于 `2ef6b69` 加灯�
 
 1. 先按 §8.3 账本逐项累加复算启动期堆预算，并与链接期段尺寸对账（原复算脚本
    `heap_ledger.py` 已随 `.analysis` 移除；需要时从 `069be96` 取回，在仓库外运行）；
-2. 需要实测水位时，在 `app_rs485_start` 等启动点加一行 `SEGGER_RTT_printf(0, …)` 打
-   `xPortGetFreeHeapSize()` / `xPortGetMinimumEverFreeHeapSize()`（**RTT 底层已备**，业务代码本身零调用）；
+2. 用调试器查看 `heap_4.c` 的 `xFreeBytesRemaining`（当前空闲字节）和 `xMinimumEverFreeBytesRemaining`（启动以来的最小值）。临时增加业务 RTT 打印须按仓库规则第③条事先征得用户明确同意并说明回退方式。
 3. `vApplicationMallocFailedHook` 命中即关中断停机 ⇒ 调试器读 `g_fault_*` / `xLastFailedAllocSize` 现场。
 
 ### §8.6 纪律
