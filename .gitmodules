@@ -1,9 +1,0 @@
-[submodule "Project-STD"]
-	path = Project-STD
-	url = ../Project-STD.git
-[submodule "STM32F407-Bootloader"]
-	path = STM32F407-Bootloader
-	url = ../STM32F407-Bootloader.git
-[submodule "STM32F407-Recovery"]
-	path = STM32F407-Recovery
-	url = ../STM32F407-Recovery.git
